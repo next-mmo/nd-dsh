@@ -24,6 +24,10 @@ use nd_runtime::effect_journal::{
 use nd_runtime::evidence::{self, EvidenceParams};
 use nd_runtime::extension_package;
 use nd_runtime::git::{self, GitExecParams, GitLogParams, GitQueryParams};
+use nd_runtime::git_checkpoints::{
+    self, GitCheckpointCreateParams, GitCheckpointDeleteParams, GitCheckpointListParams,
+    GitCheckpointRestoreParams,
+};
 use nd_runtime::media;
 use nd_runtime::metrics::{self, MetricsRegistry};
 use nd_runtime::process::{
@@ -550,6 +554,26 @@ fn dispatch(
             let params = from_params::<GitLogParams>(params)?;
             state.metrics.observe_workspace(&params.cwd);
             git::cached_log(params, interrupt, &state.cache)
+        }
+        "git.checkpoint.create" => {
+            let params = from_params::<GitCheckpointCreateParams>(params)?;
+            state.metrics.observe_workspace(&params.cwd);
+            to_value(git_checkpoints::create(params, interrupt)?)
+        }
+        "git.checkpoint.list" => {
+            let params = from_params::<GitCheckpointListParams>(params)?;
+            state.metrics.observe_workspace(&params.cwd);
+            to_value(git_checkpoints::list(params, interrupt)?)
+        }
+        "git.checkpoint.restore" => {
+            let params = from_params::<GitCheckpointRestoreParams>(params)?;
+            state.metrics.observe_workspace(&params.cwd);
+            to_value(git_checkpoints::restore(params, interrupt)?)
+        }
+        "git.checkpoint.delete" => {
+            let params = from_params::<GitCheckpointDeleteParams>(params)?;
+            state.metrics.observe_workspace(&params.cwd);
+            to_value(git_checkpoints::delete(params, interrupt)?)
         }
         "workspace.list" => {
             let params = from_params::<ListParams>(params)?;

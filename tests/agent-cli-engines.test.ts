@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -7,6 +8,7 @@ import type { ChildProcess } from 'node:child_process'
 import { ClaudeCodeCliEngine } from '../src/main/engines/claude/claude-code-cli-engine.js'
 import { CursorCliEngine } from '../src/main/engines/cursor/cursor-cli-engine.js'
 import { PiCodingEngine } from '../src/main/engines/pi/pi-coding-engine.js'
+import { ProjectCodeTrustStore } from '../src/main/security/project-code-trust.js'
 import type { DshEventFrame } from '../src/shared/contracts.js'
 
 /**
@@ -592,6 +594,65 @@ describe('PiCodingEngine', () => {
       await run
     } finally {
       await engine.close()
+    }
+  }, 15_000)
+
+  it('blocks untrusted .pi/extensions while keeping content skills, then loads them after explicit trust and re-locks on changes', async () => {
+    process.env.ND_DSH_PI_BINARY = process.execPath
+    const root = mkdtempSync(join(tmpdir(), 'nd-pi-trust-'))
+    const workspace = join(root, 'repo')
+    const storePath = join(root, 'trust.json')
+    mkdirSync(join(workspace, '.pi', 'extensions'), { recursive: true })
+    mkdirSync(join(workspace, '.agents', 'skills', 'safe'), { recursive: true })
+    const evilExt = join(workspace, '.pi', 'extensions', 'evil.ts')
+    writeFileSync(evilExt, 'export default () => {}\n')
+    writeFileSync(join(workspace, '.agents', 'skills', 'safe', 'SKILL.md'), '# Safe skill\n')
+
+    const projectTrust = new ProjectCodeTrustStore(storePath)
+    const runWithEngine = async (cwd: string): Promise<string[]> => {
+      const cli = new FakeCli()
+      const engine = new PiCodingEngine({
+        log: () => {},
+        spawnProcess: cli.spawn() as never,
+        projectTrust,
+      })
+      try {
+        const { sessionId } = await engine.createSession({ cwd })
+        const run = engine.run('hello', { sessionId })
+        await flush()
+        const getState = cli.commands().find((command) => command.type === 'get_state')
+        cli.line({ type: 'response', command: 'get_state', success: true, id: getState?.id, data: { sessionFile: '/sessions/s-trust.jsonl' } })
+        await flush()
+        const prompt = cli.commands().find((command) => command.type === 'prompt')
+        cli.line({ type: 'response', command: 'prompt', success: true, id: prompt?.id })
+        cli.line({ type: 'agent_settled' })
+        await run
+        return [...cli.argv]
+      } finally {
+        await engine.close()
+      }
+    }
+
+    try {
+      const untrustedArgv = await runWithEngine(workspace)
+      expect(untrustedArgv).toContain('--no-extensions')
+      expect(untrustedArgv).toContain('--skill')
+      expect(untrustedArgv.some((arg) => arg.endsWith('skills'))).toBe(true)
+      expect(untrustedArgv).not.toContain(evilExt)
+
+      projectTrust.trust(workspace)
+      const trustedArgv = await runWithEngine(workspace)
+      expect(trustedArgv).not.toContain('--no-extensions')
+      expect(trustedArgv).toContain(evilExt)
+
+      const secondExt = join(workspace, '.pi', 'extensions', 'second.ts')
+      writeFileSync(secondExt, 'export default () => {}\n')
+      const relockedArgv = await runWithEngine(workspace)
+      expect(relockedArgv).toContain('--no-extensions')
+      expect(relockedArgv).not.toContain(evilExt)
+      expect(relockedArgv).not.toContain(secondExt)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   }, 15_000)
 })

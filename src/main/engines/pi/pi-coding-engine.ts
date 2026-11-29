@@ -16,6 +16,7 @@ import { managedPiAgentDir, piBinPath } from '../../app-paths.js'
 import { appBrowserConfigPath, DEFAULT_AGENT_BROWSER_SESSION } from '../../browser/agent-browser-client.js'
 import { parseContextWindow, protocolFromApiFormat, resolveRuntimeHeaders } from '../../provider-runtime.js'
 import type { ProviderStore } from '../../providers.js'
+import { inspectProjectCodeSources, type ProjectCodeTrustStore } from '../../security/project-code-trust.js'
 import {
   deferred,
   engineEnvironment,
@@ -108,6 +109,8 @@ export interface PiCodingEngineOptions {
   providers?: () => ProviderStore | undefined
   /** Base skills directory to forward to Pi CLI via --skill. */
   skillsDir?: () => string | undefined
+  /** Per-project trust store gating `.pi/extensions` and `.pi/settings.json` code execution. */
+  projectTrust?: Pick<ProjectCodeTrustStore, 'isTrusted' | 'listSources'>
 }
 
 export class PiCodingEngine {
@@ -415,7 +418,7 @@ export class PiCodingEngine {
     return skills
   }
 
-  private resolveExtensions(cwd?: string): string[] {
+  private resolveExtensions(cwd?: string): { extensions: string[]; blockedProjectSources: string[] } {
     const extensions: string[] = []
     const seen = new Set<string>()
 
@@ -424,7 +427,7 @@ export class PiCodingEngine {
       try {
         const entries = readdirSync(dir, { withFileTypes: true })
         for (const entry of entries) {
-          if (entry.isFile() && (entry.name.endsWith('.js') || entry.name.endsWith('.ts') || entry.name.endsWith('.mjs'))) {
+          if (entry.isFile() && (entry.name.endsWith('.js') || entry.name.endsWith('.ts') || entry.name.endsWith('.mjs') || entry.name.endsWith('.cjs'))) {
             const full = join(dir, entry.name)
             if (!seen.has(full)) {
               seen.add(full)
@@ -437,14 +440,22 @@ export class PiCodingEngine {
       }
     }
 
-    if (cwd) {
+    const projectSources = cwd
+      ? (this.options.projectTrust?.listSources(cwd) ?? inspectProjectCodeSources(cwd))
+      : []
+    const projectTrusted = Boolean(cwd && this.options.projectTrust?.isTrusted(cwd))
+    const blockedProjectSources = projectSources.length > 0 && !projectTrusted
+      ? projectSources.map((source) => source.id)
+      : []
+
+    if (cwd && projectTrusted) {
       addFilesFrom(join(cwd, '.pi', 'extensions'))
     }
 
     const userHome = process.env.USERPROFILE ?? process.env.HOME ?? homedir()
     addFilesFrom(join(userHome, '.pi', 'agent', 'extensions'))
 
-    return extensions
+    return { extensions, blockedProjectSources }
   }
 
   /**
@@ -609,7 +620,12 @@ export class PiCodingEngine {
     for (const skillPath of this.resolveSkills(session.cwd)) {
       args.push('--skill', skillPath)
     }
-    for (const extPath of this.resolveExtensions(session.cwd)) {
+    const { extensions, blockedProjectSources } = this.resolveExtensions(session.cwd)
+    if (blockedProjectSources.length > 0) {
+      log(`[pi] blocked untrusted project code sources in ${session.cwd}: ${blockedProjectSources.join(', ')}`)
+      args.push('--no-extensions')
+    }
+    for (const extPath of extensions) {
       args.push('--extension', extPath)
     }
     const child = spawnCliCommand(spawnProcess, bin, args, {

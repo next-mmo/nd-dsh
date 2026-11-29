@@ -1,6 +1,8 @@
+pub mod guards;
 pub mod model;
 pub mod session;
 
+use crate::guards::{RunawayGuard, RunawayVerdict};
 use crate::model::{MAX_TOOL_RESULT_CHARS, MAX_TOOL_ROUNDS, ModelRoute, complete, tool_names};
 use crate::session::{Message, Session, SessionStore, ToolCall};
 use anyhow::{Context, Result, bail};
@@ -305,6 +307,7 @@ impl AgentServer {
         compact_context: bool,
         permission_mode: PermissionMode,
     ) -> Result<()> {
+        let mut runaway = RunawayGuard::new();
         for _ in 0..MAX_TOOL_ROUNDS {
             if flag.load(Ordering::SeqCst) {
                 bail!("ND agent turn canceled");
@@ -370,7 +373,40 @@ impl AgentServer {
                 if flag.load(Ordering::SeqCst) {
                     bail!("ND agent turn canceled");
                 }
-                self.execute_tool(session, call, flag, permission_mode)?;
+                let call_id = call.id.clone();
+                let call_name = call.name.clone();
+                let call_args = call.arguments.clone();
+                let (output, is_error) = self.execute_tool(session, call, flag, permission_mode)?;
+                match runaway.observe(&call_name, &call_args, &output, is_error) {
+                    RunawayVerdict::Continue => {}
+                    RunawayVerdict::Remind(reminder) => {
+                        let mut session = session.lock().unwrap();
+                        if let Some(last_tool) =
+                            session.messages.iter_mut().rev().find(|m| m.role == "tool")
+                        {
+                            if !last_tool.content.is_empty() {
+                                last_tool.content.push_str("\n\n");
+                            }
+                            last_tool.content.push_str(&reminder);
+                        }
+                        self.record(
+                            &mut session,
+                            "agent/runaway_warning",
+                            json!({ "toolName": call_name, "callId": call_id, "reminder": reminder }),
+                        )?;
+                        self.store.save(&session)?;
+                    }
+                    RunawayVerdict::Stop(reason) => {
+                        let mut session = session.lock().unwrap();
+                        self.record(
+                            &mut session,
+                            "agent/runaway_stopped",
+                            json!({ "toolName": call_name, "callId": call_id, "reason": reason }),
+                        )?;
+                        self.store.save(&session)?;
+                        bail!("{reason}");
+                    }
+                }
             }
         }
         bail!("ND agent reached the tool-round limit")
@@ -382,7 +418,7 @@ impl AgentServer {
         call: ToolCall,
         flag: &AtomicBool,
         permission_mode: PermissionMode,
-    ) -> Result<()> {
+    ) -> Result<(String, bool)> {
         if !tool_names().contains(&call.name.as_str()) {
             bail!("model requested unknown ND tool");
         }
@@ -416,6 +452,8 @@ impl AgentServer {
             Duration::from_secs(120),
             flag,
         )?;
+        let is_error = result.get("isError").and_then(Value::as_bool) == Some(true)
+            || result.get("error").is_some();
         let mut output = if result.is_string() {
             result.as_str().unwrap_or("").to_owned()
         } else {
@@ -428,7 +466,8 @@ impl AgentServer {
                 .collect::<String>()
                 + "\n[ND output truncated]";
         }
-        self.record_tool_result(session, &call, output)
+        self.record_tool_result(session, &call, output.clone())?;
+        Ok((output, is_error))
     }
 
     fn record_tool_result(
@@ -703,5 +742,132 @@ mod tests {
         let started = Instant::now();
         assert!(wait_reply(&receiver, Duration::from_secs(300), &canceled).is_none());
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    struct HostToolResponder {
+        frames: Mutex<Vec<Value>>,
+        server: std::sync::Weak<AgentServer>,
+    }
+
+    impl WireWriter for HostToolResponder {
+        fn send(&self, value: &Value) -> Result<()> {
+            self.frames.lock().unwrap().push(value.clone());
+            if value["method"] == "host.tool"
+                && let Some(id) = value["id"].as_str()
+                && let Some(server) = self.server.upgrade()
+                && let Some(reply) = server.pending_host.lock().unwrap().remove(id)
+            {
+                let _ = reply.send(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": { "isError": true, "error": "ENOENT: missing.txt" }
+                }));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn runaway_guard_warns_at_3_and_stops_at_6_during_run_turn() {
+        use std::collections::BTreeMap;
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let saw_reminder = Arc::new(AtomicBool::new(false));
+        let saw_reminder_server = Arc::clone(&saw_reminder);
+        let provider = std::thread::spawn(move || {
+            for round in 1..=6 {
+                let Ok((mut socket, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0_u8; 32_768];
+                let count = socket.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..count]);
+                if req.contains("<system-reminder>") {
+                    saw_reminder_server.store(true, Ordering::SeqCst);
+                }
+                let call = json!({
+                    "choices": [{
+                        "delta": {
+                            "tool_calls": [{
+                                "index": 0,
+                                "id": format!("call-{round}"),
+                                "function": {
+                                    "name": "nd_workspace_read",
+                                    "arguments": "{\"path\":\"missing.txt\"}"
+                                }
+                            }]
+                        }
+                    }]
+                });
+                let body = format!("data: {call}\n\ndata: [DONE]\n\n");
+                let _ = write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::open(dir.path()).unwrap();
+        let server = Arc::new_cyclic(|weak| AgentServer {
+            store: Arc::new(store),
+            writer: Arc::new(HostToolResponder {
+                frames: Mutex::new(Vec::new()),
+                server: weak.clone(),
+            }),
+            pending_host: Mutex::new(HashMap::new()),
+            pending_approvals: Mutex::new(HashMap::new()),
+            cancellation: Mutex::new(HashMap::new()),
+            models: Mutex::new(Vec::new()),
+        });
+        let session = server
+            .store
+            .create(dir.path().display().to_string())
+            .unwrap();
+        {
+            let mut s = session.lock().unwrap();
+            s.messages.push(Message::text("user", "read missing.txt"));
+        }
+        let route = ModelRoute {
+            provider: "test".to_owned(),
+            model: "test-model".to_owned(),
+            base_url: format!("http://{address}"),
+            api_key: String::new(),
+            format: "openai-completions".to_owned(),
+            headers: BTreeMap::new(),
+            max_request_bytes: None,
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let error = server
+            .run_turn(
+                &session,
+                &route,
+                &cancel,
+                false,
+                PermissionMode::WorkspaceWrite,
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("Stopped this turn after 6"));
+        assert!(saw_reminder.load(Ordering::SeqCst));
+
+        let stored = session.lock().unwrap();
+        assert!(
+            stored
+                .events
+                .iter()
+                .any(|e| e["type"] == "agent/runaway_warning")
+        );
+        assert!(
+            stored
+                .events
+                .iter()
+                .any(|e| e["type"] == "agent/runaway_stopped")
+        );
+        drop(stored);
+        provider.join().unwrap();
     }
 }

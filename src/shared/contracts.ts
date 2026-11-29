@@ -220,6 +220,26 @@ export interface GitStatusSnapshot {
   timestamp: number
 }
 
+export interface GitCheckpointRecord {
+  id: string
+  sessionId: string
+  label: string
+  branch: string
+  headSha: string
+  indexTreeSha: string
+  worktreeTreeSha: string
+  timestampMs: number
+  preexistingUntracked: string[]
+  skippedLargeFiles: string[]
+  skippedLargeDirs: string[]
+}
+
+export interface GitCheckpointRestoreResult {
+  restored: GitCheckpointRecord
+  backup: GitCheckpointRecord | null
+  removedUntracked: string[]
+}
+
 export type HarnessState = 'stopped' | 'starting' | 'ready' | 'running' | 'error'
 
 export interface HarnessStatus {

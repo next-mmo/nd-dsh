@@ -62,6 +62,7 @@ import { NdRestApiService } from './rest-api/rest-api-service.js'
 import { NdNativeEngine } from './engines/nd-native/nd-native-engine.js'
 import { NdNativeToolBroker } from './engines/nd-native/nd-native-tool-broker.js'
 import { PiCodingEngine } from './engines/pi/pi-coding-engine.js'
+import { ProjectCodeTrustStore } from './security/project-code-trust.js'
 import { ZcodeCliEngine } from './engines/zcode/zcode-cli-engine.js'
 import { GitService } from './git/git-service.js'
 import { GitCli } from './git/git-cli.js'
@@ -570,11 +571,13 @@ async function createWindow(cdpPort: number): Promise<void> {
   activeAntigravityEngine = antigravityEngine
   const zcodeEngine = new ZcodeCliEngine({ log: (line) => console.log(line), spawnProcess: engineSpawn })
   activeZcodeEngine = zcodeEngine
+  const projectCodeTrust = new ProjectCodeTrustStore(join(userData, 'project-code-trust.json'))
   const piEngine = new PiCodingEngine({
     log: (line) => console.log(line),
     spawnProcess: engineSpawn,
     providers: () => providers,
     skillsDir: () => presetSourceDir(),
+    projectTrust: projectCodeTrust,
   })
   activePiEngine = piEngine
   const cursorEngine = new CursorCliEngine({ log: (line) => console.log(line), spawnProcess: engineSpawn })

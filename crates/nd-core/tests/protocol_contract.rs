@@ -883,6 +883,89 @@ fn git_status_and_log_are_cached_against_a_revision_and_never_serve_stale_state(
 }
 
 #[test]
+fn git_checkpoints_create_list_restore_and_delete_over_protocol() {
+    let fixture = temp_dir("git-checkpoints-contract");
+    let run_git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(&fixture)
+            .env("GIT_AUTHOR_NAME", "Contract Test")
+            .env("GIT_AUTHOR_EMAIL", "contract@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Contract Test")
+            .env("GIT_COMMITTER_EMAIL", "contract@example.invalid")
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "core.autocrlf", "false"]);
+    fs::write(fixture.join("app.txt"), "v1\n").expect("write app");
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "initial"]);
+
+    fs::write(fixture.join("app.txt"), "v2\n").expect("modify app");
+    fs::write(fixture.join("notes.txt"), "note-1\n").expect("write notes");
+
+    let mut core = Core::launch();
+    let cwd = fixture.to_string_lossy().to_string();
+
+    let created: Value = core
+        .call(
+            "git.checkpoint.create",
+            json!({ "cwd": cwd, "sessionId": "sess-rpc", "label": "before-change" }),
+        )
+        .expect("git.checkpoint.create");
+    let checkpoint_id = created["id"].as_str().expect("checkpoint id").to_owned();
+    assert_eq!(created["branch"], json!("main"));
+
+    fs::write(fixture.join("app.txt"), "broken\n").expect("mutate app");
+    fs::write(fixture.join("extra.txt"), "junk\n").expect("write junk");
+
+    let restored: Value = core
+        .call(
+            "git.checkpoint.restore",
+            json!({
+                "cwd": cwd,
+                "sessionId": "sess-rpc",
+                "checkpointId": checkpoint_id,
+                "createBackup": true,
+            }),
+        )
+        .expect("git.checkpoint.restore");
+    assert_eq!(restored["restored"]["id"], json!(checkpoint_id));
+    assert!(restored["backup"].is_object());
+    assert_eq!(fs::read_to_string(fixture.join("app.txt")).unwrap(), "v2\n");
+    assert_eq!(
+        fs::read_to_string(fixture.join("notes.txt")).unwrap(),
+        "note-1\n"
+    );
+    assert!(!fixture.join("extra.txt").exists());
+
+    let listed: Value = core
+        .call(
+            "git.checkpoint.list",
+            json!({ "cwd": cwd, "sessionId": "sess-rpc" }),
+        )
+        .expect("git.checkpoint.list");
+    assert_eq!(listed.as_array().map(Vec::len), Some(2));
+
+    let deleted: Value = core
+        .call(
+            "git.checkpoint.delete",
+            json!({ "cwd": cwd, "sessionId": "sess-rpc", "checkpointId": checkpoint_id }),
+        )
+        .expect("git.checkpoint.delete");
+    assert_eq!(deleted, json!(true));
+
+    let _ = fs::remove_dir_all(&fixture);
+}
+
+#[test]
 fn a_revision_marker_changes_with_the_described_state_and_holds_when_it_does_not() {
     let fixture = temp_dir("revision-marker");
     fs::write(fixture.join("file.txt"), "first\n").expect("write");

@@ -19,6 +19,7 @@
     "preview": "electron-vite preview",
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit -p tsconfig.node.json && node node_modules/typescript/bin/tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
+    "test:formal": "vitest run tests/engine-session-router.formal.test.ts",
     "test:engines": "vitest run tests/coding-engines.test.ts tests/coding-engine-routing.test.ts tests/engine-session-router.test.ts tests/extra-coding-engines.test.ts tests/agent-cli-engines.test.ts tests/nd-skill-service.test.ts tests/nd-native-tool-broker.test.ts tests/nd-native-selection-gate.test.ts tests/nd-native-extension-context.test.ts tests/workspace-context.test.ts tests/harness-session-scope.test.ts tests/session-project-scope.test.ts tests/session-tree.test.ts",
     "test:launcher": "vitest run tests/quick-launcher.test.ts",
     "e2e": "playwright test",

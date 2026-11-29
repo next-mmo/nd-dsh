@@ -9,7 +9,15 @@
 
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
-import type { GitBranch, GitCommitInfo, GitFileChange, GitStatusSnapshot, WorkspaceState } from '../../shared/contracts.js'
+import type {
+  GitBranch,
+  GitCheckpointRecord,
+  GitCheckpointRestoreResult,
+  GitCommitInfo,
+  GitFileChange,
+  GitStatusSnapshot,
+  WorkspaceState,
+} from '../../shared/contracts.js'
 import type { CoreClient } from '../core/core-client.js'
 import {
   GitCli,
@@ -55,6 +63,7 @@ const UNMERGED_COMBINATIONS = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']
 export class GitService {
   private readonly cli: GitCli
   private readonly authCli: GitCli
+  private readonly core: Pick<CoreClient, 'request'>
   private readonly workspace: WorkspaceLike
   private stateListener?: (state: GitStatusSnapshot) => void
   private queue: Promise<unknown> = Promise.resolve()
@@ -63,6 +72,7 @@ export class GitService {
 
   constructor(workspace: WorkspaceLike, options: GitServiceOptions) {
     this.workspace = workspace
+    this.core = options.core
     this.cli = new GitCli(options)
     // OAuth output must never enter the renderer's Git output stream.
     const authOptions = { ...options }
@@ -81,6 +91,64 @@ export class GitService {
 
   async handleWorkspaceChanged(): Promise<GitStatusSnapshot> {
     return await this.refresh()
+  }
+
+  async createCheckpoint(sessionId: string, label?: string): Promise<GitCheckpointRecord> {
+    const context = this.captureWorkspaceContext()
+    const repoRoot = await this.requireRepoRoot(context)
+    return await this.runExclusive(async () => {
+      this.assertWorkspaceContext(context)
+      return await this.core.request<GitCheckpointRecord>('git.checkpoint.create', {
+        cwd: repoRoot,
+        sessionId,
+        ...(label !== undefined ? { label } : {}),
+      }, 60_000)
+    })
+  }
+
+  async listCheckpoints(sessionId?: string): Promise<GitCheckpointRecord[]> {
+    const context = this.captureWorkspaceContext()
+    const repoRoot = await this.requireRepoRoot(context)
+    this.assertWorkspaceContext(context)
+    return await this.core.request<GitCheckpointRecord[]>('git.checkpoint.list', {
+      cwd: repoRoot,
+      ...(sessionId !== undefined ? { sessionId } : {}),
+    }, 30_000)
+  }
+
+  async restoreCheckpoint(input: {
+    sessionId: string
+    checkpointId: string
+    createBackup?: boolean
+    allowBranchMismatch?: boolean
+  }): Promise<GitCheckpointRestoreResult> {
+    const context = this.captureWorkspaceContext()
+    const repoRoot = await this.requireRepoRoot(context)
+    const result = await this.runExclusive(async () => {
+      this.assertWorkspaceContext(context)
+      return await this.core.request<GitCheckpointRestoreResult>('git.checkpoint.restore', {
+        cwd: repoRoot,
+        sessionId: input.sessionId,
+        checkpointId: input.checkpointId,
+        ...(input.createBackup !== undefined ? { createBackup: input.createBackup } : {}),
+        ...(input.allowBranchMismatch !== undefined ? { allowBranchMismatch: input.allowBranchMismatch } : {}),
+      }, 60_000)
+    })
+    await this.refresh()
+    return result
+  }
+
+  async deleteCheckpoint(sessionId: string, checkpointId: string): Promise<boolean> {
+    const context = this.captureWorkspaceContext()
+    const repoRoot = await this.requireRepoRoot(context)
+    return await this.runExclusive(async () => {
+      this.assertWorkspaceContext(context)
+      return await this.core.request<boolean>('git.checkpoint.delete', {
+        cwd: repoRoot,
+        sessionId,
+        checkpointId,
+      }, 30_000)
+    })
   }
 
   async refresh(): Promise<GitStatusSnapshot> {

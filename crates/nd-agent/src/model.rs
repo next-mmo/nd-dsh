@@ -1,3 +1,4 @@
+use crate::guards::{StreamGuard, enforce_request_budget};
 use crate::session::{Message, ToolCall};
 use anyhow::{Context, Result, bail};
 use futures_util::StreamExt;
@@ -44,6 +45,8 @@ pub struct ModelRoute {
     pub format: String,
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    #[serde(default)]
+    pub max_request_bytes: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -254,7 +257,25 @@ pub fn complete(
     cancel: Arc<AtomicBool>,
     mut on_text: impl FnMut(&str),
 ) -> Result<ModelTurn> {
-    shared_runtime().block_on(complete_async(route, messages, &cancel, &mut on_text))
+    shared_runtime().block_on(complete_async(route, messages, &cancel, &mut on_text, None))
+}
+
+#[cfg(test)]
+fn complete_with_guard_limits(
+    route: &ModelRoute,
+    messages: &[Message],
+    cancel: Arc<AtomicBool>,
+    idle_timeout: Duration,
+    max_lifetime: Option<Duration>,
+    mut on_text: impl FnMut(&str),
+) -> Result<ModelTurn> {
+    shared_runtime().block_on(complete_async(
+        route,
+        messages,
+        &cancel,
+        &mut on_text,
+        Some((idle_timeout, max_lifetime)),
+    ))
 }
 
 async fn complete_async(
@@ -262,19 +283,25 @@ async fn complete_async(
     messages: &[Message],
     cancel: &AtomicBool,
     on_text: &mut impl FnMut(&str),
+    guard_limits: Option<(Duration, Option<Duration>)>,
 ) -> Result<ModelTurn> {
     if cancel.load(Ordering::SeqCst) {
         bail!("ND agent turn canceled");
     }
     let client = shared_client();
     let url = endpoint(route)?;
-    let body = request_body(route, messages)?;
+    let mut body = request_body(route, messages)?;
+    enforce_request_budget(&route.format, route.max_request_bytes, &mut body)?;
     let mut last_error = None;
 
     for attempt in 0..3 {
         if cancel.load(Ordering::SeqCst) {
             bail!("ND agent turn canceled");
         }
+        let mut stream_guard = match guard_limits {
+            Some((idle, max_lifetime)) => StreamGuard::with_limits(idle, max_lifetime),
+            None => StreamGuard::for_base_url(&route.base_url),
+        };
         let mut request = client.post(&url).json(&body);
         if !route.api_key.is_empty() {
             if route.format == "anthropic-messages" {
@@ -294,37 +321,77 @@ async fn complete_async(
             tokio::pin!(send);
             loop {
                 tokio::select! {
-                    result = &mut send => break result,
+                    result = &mut send => break Ok(result),
                     _ = tokio::time::sleep(Duration::from_millis(50)) => {
                         if cancel.load(Ordering::SeqCst) {
                             bail!("ND agent turn canceled");
+                        }
+                        if let Err(error) = stream_guard.check_timeouts() {
+                            break Err(error);
                         }
                     }
                 }
             }
         };
 
-        match response {
-            Ok(response) if response.status().is_success() => {
-                let mut parser = StreamParser::new(&route.format);
-                let mut stream = response.bytes_stream();
-                let mut emitted_output = false;
-                let mut pending = Vec::<u8>::new();
-                let mut done = false;
-                while !done {
-                    let next = loop {
+        let response = match response {
+            Ok(inner) => inner,
+            Err(error) => {
+                if attempt < 2 && error.to_string().starts_with("model_stream_idle_timeout:") {
+                    last_error = Some(error.to_string());
+                    // Fall through to retry backoff.
+                    let backoff = tokio::time::sleep(Duration::from_millis(250 * (1 << attempt)));
+                    tokio::pin!(backoff);
+                    loop {
                         tokio::select! {
-                            value = stream.next() => break value,
+                            _ = &mut backoff => break,
                             _ = tokio::time::sleep(Duration::from_millis(50)) => {
                                 if cancel.load(Ordering::SeqCst) {
                                     bail!("ND agent turn canceled");
                                 }
                             }
                         }
+                    }
+                    continue;
+                }
+                return Err(error);
+            }
+        };
+
+        match response {
+            Ok(response) if response.status().is_success() => {
+                stream_guard.on_activity();
+                let mut parser = StreamParser::new(&route.format);
+                let mut stream = response.bytes_stream();
+                let mut emitted_output = false;
+                let mut pending = Vec::<u8>::new();
+                let mut done = false;
+                let mut stream_failure: Option<anyhow::Error> = None;
+                while !done {
+                    let next = loop {
+                        tokio::select! {
+                            value = stream.next() => break Ok(value),
+                            _ = tokio::time::sleep(Duration::from_millis(50)) => {
+                                if cancel.load(Ordering::SeqCst) {
+                                    bail!("ND agent turn canceled");
+                                }
+                                if let Err(error) = stream_guard.check_timeouts() {
+                                    break Err(error);
+                                }
+                            }
+                        }
+                    };
+                    let next = match next {
+                        Ok(value) => value,
+                        Err(error) => {
+                            stream_failure = Some(error);
+                            break;
+                        }
                     };
                     let Some(chunk) = next else { break };
                     let chunk =
                         chunk.map_err(|_| anyhow::anyhow!("model transport stream failed"))?;
+                    stream_guard.on_activity();
                     pending.extend_from_slice(&chunk);
                     while let Some(index) = pending.iter().position(|byte| *byte == b'\n') {
                         let mut line = pending.drain(..=index).collect::<Vec<_>>();
@@ -334,21 +401,34 @@ async fn complete_async(
                         let (line_done, emitted) = consume_sse_line(&line, &mut parser, on_text)?;
                         done = line_done;
                         emitted_output |= emitted;
+                        stream_guard.check_repetition(parser.accumulated_text())?;
                         if done {
                             break;
                         }
                     }
                 }
-                if !done && !pending.is_empty() {
-                    let (_, emitted) = consume_sse_line(&pending, &mut parser, on_text)?;
-                    emitted_output |= emitted;
-                }
-                match parser.finish() {
-                    Ok(turn) => return Ok(turn),
-                    Err(error) if !emitted_output && attempt < 2 => {
+                if let Some(error) = stream_failure {
+                    if !emitted_output
+                        && attempt < 2
+                        && error.to_string().starts_with("model_stream_idle_timeout:")
+                    {
                         last_error = Some(error.to_string());
+                    } else {
+                        return Err(error);
                     }
-                    Err(error) => return Err(error),
+                } else {
+                    if !done && !pending.is_empty() {
+                        let (_, emitted) = consume_sse_line(&pending, &mut parser, on_text)?;
+                        emitted_output |= emitted;
+                        stream_guard.check_repetition(parser.accumulated_text())?;
+                    }
+                    match parser.finish() {
+                        Ok(turn) => return Ok(turn),
+                        Err(error) if !emitted_output && attempt < 2 => {
+                            last_error = Some(error.to_string());
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
             }
             Ok(response) => {
@@ -433,6 +513,10 @@ impl StreamParser {
             input_tokens: None,
             output_tokens: None,
         }
+    }
+
+    pub fn accumulated_text(&self) -> &str {
+        &self.text
     }
 
     pub fn push(&mut self, value: &Value) -> Result<Option<String>> {
@@ -665,6 +749,7 @@ mod tests {
             api_key: String::new(),
             format: "anthropic-messages".to_owned(),
             headers: BTreeMap::new(),
+            max_request_bytes: None,
         };
         assert_eq!(
             endpoint(&route).unwrap(),
@@ -687,6 +772,7 @@ mod tests {
             api_key: String::new(),
             format: "openai-completions".to_owned(),
             headers: BTreeMap::new(),
+            max_request_bytes: None,
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
@@ -731,6 +817,7 @@ mod tests {
             api_key: "sk-test-placeholder".to_owned(),
             format: "openai-completions".to_owned(),
             headers: BTreeMap::new(),
+            max_request_bytes: None,
         };
         let mut chunks = Vec::new();
         let turn = complete(
@@ -749,5 +836,110 @@ mod tests {
         );
         assert_eq!(turn.text, "hello world");
         assert_eq!(chunks, ["hello ", "world"]);
+    }
+
+    #[test]
+    fn rejects_oversized_request_payload_before_network_send() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let route = ModelRoute {
+            provider: "test".to_owned(),
+            model: "test-model".to_owned(),
+            base_url: format!("http://{address}"),
+            api_key: String::new(),
+            format: "openai-completions".to_owned(),
+            headers: BTreeMap::new(),
+            max_request_bytes: Some(512),
+        };
+        let error = complete(
+            &route,
+            &[Message::text("user", "x".repeat(2_000))],
+            Arc::new(AtomicBool::new(false)),
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(error.to_string().starts_with("request_too_large:"));
+    }
+
+    #[test]
+    fn aborts_degenerate_repeating_stream_without_retrying() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let attempts_server = Arc::clone(&attempts);
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            attempts_server.fetch_add(1, Ordering::SeqCst);
+            let mut buffer = [0_u8; 4096];
+            let _ = socket.read(&mut buffer);
+            let chunk = "loop-unit-".repeat(450);
+            let body = format!(
+                "data: {}\n\ndata: [DONE]\n\n",
+                json!({ "choices": [{ "delta": { "content": chunk } }] })
+            );
+            let _ = write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+        });
+        let route = ModelRoute {
+            provider: "test".to_owned(),
+            model: "test-model".to_owned(),
+            base_url: format!("http://{address}"),
+            api_key: String::new(),
+            format: "openai-completions".to_owned(),
+            headers: BTreeMap::new(),
+            max_request_bytes: None,
+        };
+        let error = complete(
+            &route,
+            &[Message::text("user", "repeat")],
+            Arc::new(AtomicBool::new(false)),
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(error.to_string().starts_with("model_stream_repetition:"));
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn fails_when_stream_exceeds_idle_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for _ in 0..3 {
+                if let Ok((mut socket, _)) = listener.accept() {
+                    let mut buffer = [0_u8; 4096];
+                    let _ = socket.read(&mut buffer);
+                    let _ = write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+                    );
+                    thread::sleep(Duration::from_millis(300));
+                }
+            }
+        });
+        let route = ModelRoute {
+            provider: "test".to_owned(),
+            model: "test-model".to_owned(),
+            base_url: format!("http://{address}"),
+            api_key: String::new(),
+            format: "openai-completions".to_owned(),
+            headers: BTreeMap::new(),
+            max_request_bytes: None,
+        };
+        let error = complete_with_guard_limits(
+            &route,
+            &[Message::text("user", "stall")],
+            Arc::new(AtomicBool::new(false)),
+            Duration::from_millis(120),
+            None,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(error.to_string().starts_with("model_stream_idle_timeout:"));
+        server.join().unwrap();
     }
 }
