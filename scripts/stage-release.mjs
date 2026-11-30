@@ -52,11 +52,9 @@ assertInsideRoot(stageRoot)
 // Redistribute the same plain Node that validates the deployed Harness closure.
 // Electron's run-as-node ABI is not accepted by upstream's native loaders.
 if (process.versions.electron || Number(process.versions.node.split('.')[0]) < 24) throw new Error('Release staging requires plain Node.js 24 or newer.')
-const nodeLicense = join(dirname(process.execPath), 'LICENSE')
-await requireFile(nodeLicense, 'Node.js redistribution license')
 await fs.mkdir(nodeOutput, { recursive: true })
 await fs.copyFile(process.execPath, join(nodeOutput, nodeBinaryName))
-await fs.copyFile(nodeLicense, join(nodeOutput, 'LICENSE'))
+await stageNodeLicense(join(nodeOutput, 'LICENSE'))
 if (process.platform !== 'win32') await fs.chmod(join(nodeOutput, nodeBinaryName), 0o755)
 await requireFile(join(harnessSource, 'package.json'), 'Harness source manifest')
 await requireFile(join(harnessSource, 'pnpm-lock.yaml'), 'Harness lockfile')
@@ -447,6 +445,41 @@ function capture(command, args, cwd) {
 
 async function gitHead(cwd) {
   return (await capture('git', ['rev-parse', 'HEAD'], cwd)).trim().toLowerCase()
+}
+
+async function stageNodeLicense(destinationPath) {
+  const candidates = [
+    process.env.ND_DSH_NODE_LICENSE?.trim() || null,
+    join(dirname(process.execPath), 'LICENSE'),
+    join(dirname(process.execPath), '..', 'LICENSE'),
+    join(dirname(process.execPath), '..', 'share', 'doc', 'node', 'LICENSE'),
+  ].filter(Boolean)
+
+  for (const candidate of candidates) {
+    let stats
+    try { stats = await fs.stat(candidate) } catch { /* try next candidate */ }
+    if (stats?.isFile()) {
+      await fs.copyFile(candidate, destinationPath)
+      return
+    }
+  }
+
+  const licenseUrl = `https://raw.githubusercontent.com/nodejs/node/v${process.versions.node}/LICENSE`
+  let fetchedText = ''
+  try {
+    const response = await fetch(licenseUrl)
+    if (response.ok) fetchedText = await response.text()
+  } catch { /* handled below */ }
+
+  if (Buffer.byteLength(fetchedText, 'utf8') > 1000 && fetchedText.startsWith('Node.js is licensed for use as follows:')) {
+    await fs.writeFile(destinationPath, fetchedText, 'utf8')
+    return
+  }
+
+  throw new Error(
+    `Node.js redistribution license is missing for v${process.versions.node} (${join(dirname(process.execPath), 'LICENSE')}) ` +
+    `and could not be fetched from ${licenseUrl}. Set ND_DSH_NODE_LICENSE to a local LICENSE file path.`,
+  )
 }
 
 async function requireFile(path, label) {
