@@ -13,11 +13,11 @@ interface BridgePillProps {
 // button when clickable (clear selection / finish annotation).
 export function BridgePill({ state, onClick, title, children, className }: BridgePillProps) {
   const classes = cn(
-    'flex min-w-[76px] items-center gap-[5px] rounded-[5px] border border-border px-[7px] py-[5px] text-[8px] whitespace-nowrap text-faint',
-    '[&>span]:size-[5px] [&>span]:shrink-0 [&>span]:rounded-full [&>span]:bg-faint',
+    'inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-full border border-border-soft bg-surface-1/85 px-2.5 text-[10.5px] font-medium whitespace-nowrap text-soft shadow-[0_1px_2px_rgba(0,0,0,0.06),var(--glass-rim)]',
+    '[&>span]:size-[6px] [&>span]:shrink-0 [&>span]:rounded-full [&>span]:bg-faint',
     state === 'ready' && '[&>span]:bg-primary',
     state === 'binding' && '[&>span]:bg-info',
-    state === 'unavailable' && 'border-destructive/40 text-destructive [&>span]:bg-destructive',
+    state === 'unavailable' && 'border-destructive/40 bg-destructive/10 text-destructive [&>span]:bg-destructive',
     onClick && 'transition-colors hover:border-(--border-focus) hover:text-foreground',
     className,
   )

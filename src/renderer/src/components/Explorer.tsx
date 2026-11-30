@@ -30,10 +30,10 @@ const ROOT_REFRESH_INTERVAL_MS = 5_000
 
 const tabButtonClasses = (active: boolean): string =>
   cn(
-    'relative grid size-7 shrink-0 place-items-center rounded-none border-b-2 border-transparent text-faint transition-colors [&_svg]:size-[15px]',
+    'relative grid size-[24px] shrink-0 place-items-center rounded-[6px] border transition-all duration-150 [&_svg]:size-[13.5px]',
     active
-      ? 'border-b-primary bg-transparent text-foreground'
-      : 'hover:bg-accent/50 hover:text-soft',
+      ? 'border-(--segmented-thumb-border) bg-(--segmented-thumb) text-strong shadow-(--segmented-thumb-shadow)'
+      : 'border-transparent text-muted-foreground hover:text-foreground',
   )
 
 function sameEntries(current: WorkspaceEntry[], next: WorkspaceEntry[]): boolean {
@@ -182,10 +182,10 @@ export function Explorer({ workspace, workspaceSelected, selectedPath, onWorkspa
   return (
     <aside ref={explorerRef} className="flex h-full min-h-0 flex-col overflow-hidden bg-sidebar">
       <header className="flex h-[38px] shrink-0 items-center justify-between border-b border-border-soft bg-sidebar px-2.5">
-        <span className="text-[10px] font-semibold tracking-[0.08em] text-muted-foreground">
+        <span className="text-[11px] font-semibold tracking-[0.06em] text-muted-foreground">
           {activeTab === 'files' ? 'EXPLORER' : activeTab === 'search' ? 'SEARCH' : 'SOURCE CONTROL'}
         </span>
-        <div className="flex h-full items-center gap-0.5">
+        <div className="flex items-center gap-0.5 rounded-[8px] border border-border-soft bg-(--segmented-track) p-[2px]">
           <button aria-label="Explorer" aria-pressed={activeTab === 'files'} className={tabButtonClasses(activeTab === 'files')} title="Explorer" onClick={() => setActiveTab('files')}>
             <FilesIcon />
           </button>
@@ -200,9 +200,9 @@ export function Explorer({ workspace, workspaceSelected, selectedPath, onWorkspa
 
       {activeTab === 'files' && (
         <>
-          <div className="flex h-7 items-stretch border-y border-border-soft">
+          <div className="flex h-8 items-stretch border-b border-border-soft">
             <button
-              className="flex min-w-0 flex-1 items-center gap-[5px] px-2 text-left text-[10px] font-semibold tracking-[0.05em] text-soft [&_svg]:size-3 [&_svg]:shrink-0"
+              className="flex min-w-0 flex-1 items-center gap-1.5 px-2.5 text-left text-[11px] font-semibold tracking-[0.04em] text-soft [&_svg]:size-3 [&_svg]:shrink-0"
               onClick={() => void pickWorkspace()}
               title={workspaceSelected && workspace ? workspace.root : 'Open workspace'}
             >
@@ -212,7 +212,7 @@ export function Explorer({ workspace, workspaceSelected, selectedPath, onWorkspa
             <button
               aria-label="Refresh files"
               title="Refresh files"
-              className="grid w-6 shrink-0 place-items-center border-l border-border-soft text-faint transition-colors hover:bg-accent/50 hover:text-foreground [&_svg]:size-3"
+              className="grid w-7 shrink-0 place-items-center border-l border-border-soft text-faint transition-colors hover:bg-accent/50 hover:text-foreground [&_svg]:size-3.5"
               onClick={() => void refresh()}
             >
               <RotateIcon />
@@ -247,14 +247,14 @@ export function Explorer({ workspace, workspaceSelected, selectedPath, onWorkspa
       {activeTab === 'search' && (
         <div className="flex min-h-0 flex-1 flex-col gap-2 p-2.5">
           <div className="relative">
-            <SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-faint" />
+            <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-faint" />
             <input
               ref={searchInputRef}
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="Search files"
               aria-label="Search files"
-              className="h-7 w-full rounded-md border border-border-strong bg-background pl-7 pr-2 text-xs text-foreground outline-none placeholder:text-faint focus:border-primary/50"
+              className="h-[30px] w-full rounded-[8px] border border-input bg-inset pl-8 pr-2.5 text-[12.5px] text-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.10)] outline-none placeholder:text-faint focus:border-ring focus:bg-surface-1 focus:ring-[3px] focus:ring-ring/20"
             />
           </div>
           {!workspace || !workspaceSelected ? <p className="m-0 px-1 text-[10px] leading-relaxed text-faint">Open a workspace to search files.</p> : null}
@@ -324,10 +324,10 @@ function TreeEntry({ entry, depth, selectedPath, onOpenFile }: {
     <>
       <button
         className={cn(
-          'flex h-[23px] w-full min-w-0 items-center gap-[5px] pr-2 text-left text-xs text-soft hover:bg-accent/50 hover:text-foreground [&_svg]:size-3 [&_svg]:shrink-0',
-          isSelected && 'bg-selected-row text-selected-row-foreground hover:bg-selected-row hover:text-selected-row-foreground',
+          'mx-1.5 flex h-[26px] w-[calc(100%-12px)] min-w-0 items-center gap-[5px] rounded-[7px] pr-2 text-left text-[12.5px] text-soft transition-colors hover:bg-accent/55 hover:text-foreground [&_svg]:size-3.5 [&_svg]:shrink-0',
+          isSelected && 'bg-selected-row font-medium text-selected-row-foreground hover:bg-selected-row hover:text-selected-row-foreground',
         )}
-        style={{ paddingLeft: 8 + depth * 14 }}
+        style={{ paddingLeft: 6 + depth * 14 }}
         onClick={() => void toggle()}
         title={entry.relativePath}
       >

@@ -200,7 +200,7 @@ function QuickPickChip({ command, onSelect }: { command: LauncherCommandItem; on
       type="button"
       title={command.title}
       onClick={onSelect}
-      className="group inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border-soft bg-surface-2/60 px-2.5 text-[11px] font-medium text-soft transition-colors hover:border-border-strong hover:bg-surface-3 hover:text-strong focus-visible:outline-2 focus-visible:outline-primary"
+      className="group inline-flex h-[28px] shrink-0 items-center gap-1.5 rounded-full border border-border-soft bg-surface-2/75 px-3 text-[11.5px] font-medium text-soft shadow-[0_1px_2px_rgba(0,0,0,0.06),var(--glass-rim)] transition-all hover:border-border-strong hover:bg-surface-3 hover:text-strong focus-visible:outline-2 focus-visible:outline-primary"
     >
       <span className="text-faint transition-colors group-hover:text-primary [&_svg]:size-3.5">
         {quickPickIcon(command)}
@@ -496,7 +496,7 @@ export function QuickLauncher({
                 value={command.searchText}
                 onSelect={() => closeAndRun(command)}
               >
-                <span className="grid size-7 shrink-0 place-items-center rounded-[7px] border border-border-soft bg-surface-2/70 text-soft">
+                <span className="grid size-7 shrink-0 place-items-center rounded-[7px] border border-border-soft bg-surface-2/70 text-soft group-data-[selected=true]:border-white/25 group-data-[selected=true]:bg-white/20 group-data-[selected=true]:text-primary-foreground">
                   {launcherIcon(command)}
                 </span>
                 <span className="min-w-0 flex-1 truncate">{command.title}</span>

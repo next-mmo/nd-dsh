@@ -41,13 +41,13 @@ interface BrowserPaneProps {
 }
 
 const iconButtonClasses = cn(
-  'grid size-[27px] shrink-0 place-items-center rounded-[5px] text-muted-foreground transition-colors',
-  'hover:bg-accent hover:text-foreground',
+  'grid size-[28px] shrink-0 place-items-center rounded-[7px] text-muted-foreground transition-colors',
+  'hover:bg-accent hover:text-foreground active:scale-[0.96]',
   'disabled:pointer-events-none disabled:text-fainter [&_svg]:size-[15px]',
 )
 
 const activeIconButtonClasses = cn(
-  'inline-flex h-[27px] w-auto items-center gap-[5px] rounded-[5px] border border-border bg-secondary px-[7px]',
+  'inline-flex h-[28px] w-auto items-center gap-1.5 rounded-[7px] border border-border-soft bg-surface-1/90 px-2 shadow-[0_1px_2px_rgba(0,0,0,0.06),var(--glass-rim)]',
   'text-muted-foreground transition-colors hover:border-(--border-focus) hover:text-foreground',
   'disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-[15px]',
 )
@@ -491,18 +491,18 @@ export function BrowserPane({ active, state, onSnapshot, onError, onOpenSettings
         color={activeProfile?.color ?? '#65717b'}
         size={16}
       />
-      <span className="max-w-[76px] truncate text-[9px]">{activeProfile?.name ?? 'Default'}</span>
+      <span className="max-w-[82px] truncate text-[11px] font-medium">{activeProfile?.name ?? 'Default'}</span>
       <ChevronDownIcon className="size-[11px] shrink-0" />
     </>
   )
 
   return (
-    <section className={cn("flex flex-1 flex-col h-full w-full min-h-0 min-w-0 bg-background", mode === 'dialog' && "rounded-xl overflow-hidden")} aria-label="Built-in browser">
+    <section className={cn("flex flex-1 flex-col h-full w-full min-h-0 min-w-0 bg-background", mode === 'dialog' && "rounded-[14px] overflow-hidden")} aria-label="Built-in browser">
       <div
         ref={tabStripRef}
         role="tablist"
         aria-label="Built-in browser tabs"
-        className="flex h-[38px] shrink-0 items-center gap-[3px] overflow-x-auto border-b border-border-soft bg-secondary px-2"
+        className="flex h-[40px] shrink-0 items-center gap-1 overflow-x-auto border-b border-border-soft bg-sidebar/80 px-2.5 backdrop-blur-xl [scrollbar-width:none]"
       >
         {builtinTabs.map((tab, index) => {
           const tabActive = tab.id === activeTabId
@@ -517,9 +517,11 @@ export function BrowserPane({ active, state, onSnapshot, onError, onOpenSettings
               tabIndex={tabActive ? 0 : -1}
               title={label}
               className={cn(
-                'group flex h-[28px] min-w-[68px] max-w-[220px] basis-[190px] cursor-pointer items-center gap-[7px] rounded-[8px] px-[9px] text-[11px] outline-none transition-colors',
+                'group flex h-[28px] min-w-[72px] max-w-[220px] basis-[190px] cursor-pointer items-center gap-[7px] rounded-[9px] border px-2.5 text-[12px] font-medium outline-none transition-all',
                 'focus-visible:ring-2 focus-visible:ring-(--border-focus)',
-                tabActive ? 'bg-background text-strong shadow-[0_1px_2px_rgb(0_0_0/18%)]' : 'text-soft hover:bg-accent/70',
+                tabActive
+                  ? 'border-border-soft bg-surface-0 text-strong shadow-[0_1px_3px_rgba(0,0,0,0.12),var(--glass-rim)]'
+                  : 'border-transparent text-soft hover:bg-accent/70 hover:text-foreground',
               )}
               onClick={() => switchTab(tab.id)}
               onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); closeTab(tab.id) } }}
@@ -582,12 +584,12 @@ export function BrowserPane({ active, state, onSnapshot, onError, onOpenSettings
         ) : null}
       </div>
 
-      <div className="flex h-[40px] shrink-0 min-w-0 items-center gap-1 overflow-x-auto border-b border-border-soft bg-secondary px-2 py-[5px] [scrollbar-width:none]">
+      <div className="flex h-[44px] shrink-0 min-w-0 items-center gap-1.5 overflow-x-auto border-b border-border-soft bg-sidebar/60 px-2.5 py-1.5 backdrop-blur-xl [scrollbar-width:none]">
         <button className={iconButtonClasses} disabled={!state?.canGoBack || state?.annotationMode} onClick={() => void runBrowserAction(() => window.ndDsh.browser.back())} title="Back"><ArrowLeftIcon /></button>
         <button className={iconButtonClasses} disabled={!state?.canGoForward || state?.annotationMode} onClick={() => void runBrowserAction(() => window.ndDsh.browser.forward())} title="Forward"><ArrowRightIcon /></button>
         <button className={iconButtonClasses} disabled={Boolean(state?.annotationMode)} onClick={() => void runBrowserAction(() => window.ndDsh.browser.reload())} title="Reload"><ReloadIcon className={state?.loading ? 'animate-spin' : ''} /></button>
         <form
-          className="mx-1 flex h-7 min-w-[160px] flex-1 items-center gap-2 rounded-[8px] border border-border-soft bg-inset px-2.5 shadow-[inset_0_1px_2px_rgba(0,0,0,0.12)] transition-[border-color,box-shadow,background-color] focus-within:border-ring focus-within:bg-surface-1 focus-within:ring-[3px] focus-within:ring-ring/20"
+          className="mx-1 flex h-[30px] min-w-[160px] flex-1 items-center gap-2 rounded-[10px] border border-border-soft bg-inset px-3 shadow-[inset_0_1px_2px_rgba(0,0,0,0.12)] transition-[border-color,box-shadow,background-color] focus-within:border-ring focus-within:bg-surface-1 focus-within:ring-[3px] focus-within:ring-ring/25"
           onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); if (!state?.annotationMode) void navigate() }}
         >
           <span className={cn('size-1.5 shrink-0 rounded-full', state?.url.startsWith('https:') ? 'bg-primary' : 'bg-warning')} />
@@ -599,7 +601,7 @@ export function BrowserPane({ active, state, onSnapshot, onError, onOpenSettings
             onFocus={() => { addressFocused.current = true }}
             onBlur={() => { addressFocused.current = false }}
             spellCheck={false}
-            className="min-w-0 flex-1 border-0 bg-transparent text-[12px] text-foreground outline-none placeholder:text-faint"
+            className="min-w-0 flex-1 border-0 bg-transparent text-[12.5px] text-foreground outline-none placeholder:text-faint"
           />
         </form>
         {onSaveSite ? (
@@ -615,7 +617,7 @@ export function BrowserPane({ active, state, onSnapshot, onError, onOpenSettings
         ) : null}
         <select
           aria-label="Agent browser target"
-          className="h-7 max-w-[150px] rounded-[6px] border border-border bg-background px-1.5 text-[9px] text-soft outline-none"
+          className="h-[28px] max-w-[155px] rounded-[7px] border border-border bg-surface-1/85 px-2 text-[11px] font-medium text-soft outline-none"
           value={selectedTargetId}
           onChange={(event) => selectTarget(event.target.value)}
           title="Agent browser target: @Browser, @Chrome, or Auto"
@@ -628,7 +630,7 @@ export function BrowserPane({ active, state, onSnapshot, onError, onOpenSettings
         {targetTabs.length > 0 ? (
           <select
             aria-label="Agent browser tab"
-            className="h-7 max-w-[140px] rounded-[6px] border border-border bg-background px-1.5 text-[9px] text-soft outline-none"
+            className="h-[28px] max-w-[145px] rounded-[7px] border border-border bg-surface-1/85 px-2 text-[11px] font-medium text-soft outline-none"
             value={platform?.selection.mode === 'tab' && platform.selection.targetId === targetForTabs ? platform.selection.tabId ?? '' : ''}
             onChange={(event) => selectTargetTab(event.target.value)}
             title="Bind the agent to an exact tab (@Tab)"

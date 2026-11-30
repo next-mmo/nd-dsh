@@ -83,11 +83,11 @@ export function EditorPane({ file, onAgentPrompt, onOpenLink, onError }: EditorP
   if (!file) {
     return (
       // code-editor keeps the VS Code-style ::selection treatment.
-      <section className="code-editor flex h-full w-full flex-col items-center justify-center text-center text-faint">
-        <div className="grid size-[58px] place-items-center rounded-[14px] border border-primary/30 bg-primary/10 font-extrabold tracking-[0.08em] text-primary">ND</div>
-        <h2 className="mb-[5px] mt-4 text-[15px] text-soft">ND-DSH Coding Workspace</h2>
-        <p className="mb-[18px] text-[10px]">Open a file, switch to Browser, or ask the agent to start building.</p>
-        <div className="grid grid-cols-[auto_auto] items-center gap-x-5 gap-y-[7px] text-left text-[9px] text-faint [&_kbd]:rounded-[4px] [&_kbd]:border [&_kbd]:border-border-strong [&_kbd]:bg-secondary [&_kbd]:px-1.5 [&_kbd]:py-[3px] [&_kbd]:font-sans [&_kbd]:text-muted-foreground">
+      <section className="code-editor flex h-full w-full flex-col items-center justify-center px-6 text-center text-faint">
+        <div className="grid size-[56px] place-items-center rounded-[15px] bg-gradient-to-b from-[#2f9bff] to-[#0066e6] text-[18px] font-bold tracking-[0.04em] text-white shadow-[0_6px_20px_rgba(10,132,255,0.28),inset_0_1px_0_rgba(255,255,255,0.35)]">ND</div>
+        <h2 className="mb-1.5 mt-4 text-[16px] font-semibold tracking-[-0.02em] text-strong">ND-DSH Coding Workspace</h2>
+        <p className="mb-5 text-[12.5px] text-muted-foreground">Open a file, switch to Browser, or ask the agent to start building.</p>
+        <div className="grid grid-cols-[auto_auto] items-center gap-x-5 gap-y-2 text-left text-[11.5px] text-faint [&_kbd]:rounded-[6px] [&_kbd]:border [&_kbd]:border-border-strong [&_kbd]:bg-surface-1 [&_kbd]:px-2 [&_kbd]:py-0.5 [&_kbd]:font-sans [&_kbd]:text-[11px] [&_kbd]:font-medium [&_kbd]:text-foreground [&_kbd]:shadow-xs">
           <span>Open a project</span><kbd>Explorer</kbd>
           <span>Inspect the live app</span><kbd>Browser</kbd>
           <span>Delegate a task</span><kbd>Agent</kbd>
@@ -124,24 +124,24 @@ export function EditorPane({ file, onAgentPrompt, onOpenLink, onError }: EditorP
 
   return (
     <section className="code-editor flex h-full min-h-0 w-full flex-col bg-surface-0" aria-label={`Editor ${file.relativePath}`}>
-      <div className="flex h-[31px] shrink-0 items-center justify-between border-b border-border-soft bg-secondary">
+      <div className="flex h-[34px] shrink-0 items-center justify-between border-b border-border-soft bg-sidebar/80">
         <div
-          className="flex h-full min-w-0 items-center gap-1.5 border-r border-border-soft px-[11px] text-[11px] font-medium text-soft [&_svg]:size-[13px]"
+          className="flex h-full min-w-0 items-center gap-1.5 border-r border-border-soft px-3 text-[12px] font-medium text-soft [&_svg]:size-[13.5px]"
           title={file.relativePath}
         >
           <FileIcon style={{ color: fileAccent(file.relativePath) }} />
           <span className="truncate">{file.relativePath}</span>
         </div>
         {isMarkdown ? (
-          <div className="flex items-center gap-0.5 rounded-md bg-inset p-0.5 mr-1.5">
+          <div className="mr-2 flex items-center gap-0.5 rounded-[8px] border border-border-soft bg-(--segmented-track) p-[2px]">
             <button
               type="button"
               onClick={() => setViewMode('code')}
               className={cn(
-                'rounded-[5px] px-2 py-0.5 text-[10px] font-medium transition-all',
+                'rounded-[6px] border px-2.5 py-0.5 text-[11px] font-medium transition-all',
                 viewMode === 'code'
-                  ? 'bg-surface-1 text-strong shadow-xs font-semibold'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'border-(--segmented-thumb-border) bg-(--segmented-thumb) text-strong shadow-(--segmented-thumb-shadow)'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
               )}
             >
               Code
@@ -150,10 +150,10 @@ export function EditorPane({ file, onAgentPrompt, onOpenLink, onError }: EditorP
               type="button"
               onClick={() => setViewMode('preview')}
               className={cn(
-                'rounded-[5px] px-2 py-0.5 text-[10px] font-medium transition-all',
+                'rounded-[6px] border px-2.5 py-0.5 text-[11px] font-medium transition-all',
                 viewMode === 'preview'
-                  ? 'bg-surface-1 text-strong shadow-xs font-semibold'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'border-(--segmented-thumb-border) bg-(--segmented-thumb) text-strong shadow-(--segmented-thumb-shadow)'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
               )}
             >
               Preview

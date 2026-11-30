@@ -96,24 +96,28 @@ export function TerminalDock({ open, sessionId, cwd, onOpenChange, onError }: Pr
   if (!open) return null
   return <section className="relative shrink-0 border-t border-border-strong bg-surface-0" style={{ height }} aria-label="Session terminal">
     <div className="absolute inset-x-0 -top-[3px] z-20 h-[6px] cursor-row-resize touch-none" onPointerDown={(event) => startDrag(event, drag, height)} onPointerMove={(event) => moveDrag(event, drag, setHeight)} onPointerUp={(event) => endDrag(event, drag, height)} onPointerCancel={(event) => endDrag(event, drag, height)} />
-    <div className="flex h-8 items-center gap-1 border-b border-border-soft bg-sidebar px-1.5">
-      <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
-        {(state?.terminals ?? []).map((terminal) => <div key={terminal.id} className={cn('group flex h-6 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[10px]', terminal.id === state?.activeTerminalId ? 'border-primary/25 bg-primary/[0.08] text-foreground' : 'border-transparent text-faint hover:bg-accent hover:text-foreground')}>
-          <button className="flex min-w-0 items-center gap-1" onClick={() => void selectTerminal(terminal.id)} onDoubleClick={() => { const title = window.prompt('Terminal title', terminal.title)?.trim(); if (title && sessionId && terminalApi) void apply(terminalApi.rename(sessionId, terminal.id, title)) }} title={`${terminal.title}\n${terminal.cwd}\n${terminal.shell || 'starting'}`}>
-            <span className={cn('size-1.5 rounded-full', terminal.status === 'running' ? 'bg-primary' : terminal.status === 'starting' ? 'bg-info' : terminal.status === 'error' ? 'bg-destructive' : 'bg-faint')} /><span className="max-w-[130px] truncate">{terminal.title}</span>
+    <div className="flex h-[34px] items-center gap-1.5 border-b border-border-soft bg-sidebar/85 px-2 backdrop-blur-xl">
+      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+        {(state?.terminals ?? []).map((terminal) => <div key={terminal.id} className={cn('group flex h-[24px] shrink-0 items-center gap-1.5 rounded-[7px] border px-2 text-[11.5px] font-medium transition-colors', terminal.id === state?.activeTerminalId ? 'border-primary/25 bg-primary/[0.10] text-foreground' : 'border-transparent text-faint hover:bg-accent hover:text-foreground')}>
+          <button className="flex min-w-0 items-center gap-1.5" onClick={() => void selectTerminal(terminal.id)} onDoubleClick={() => { const title = window.prompt('Terminal title', terminal.title)?.trim(); if (title && sessionId && terminalApi) void apply(terminalApi.rename(sessionId, terminal.id, title)) }} title={`${terminal.title}\n${terminal.cwd}\n${terminal.shell || 'starting'}`}>
+            <span className={cn('size-1.5 rounded-full', terminal.status === 'running' ? 'bg-primary' : terminal.status === 'starting' ? 'bg-info' : terminal.status === 'error' ? 'bg-destructive' : 'bg-faint')} /><span className="max-w-[140px] truncate">{terminal.title}</span>
           </button>
-          <button className="grid size-4 place-items-center rounded text-xs text-fainter opacity-0 hover:bg-accent group-hover:opacity-100" title="Close terminal" onClick={() => { if (sessionId && terminalApi) void apply(terminalApi.close(sessionId, terminal.id)) }}>×</button>
+          <button className="grid size-4 place-items-center rounded-full text-xs text-fainter opacity-0 hover:bg-accent group-hover:opacity-100" title="Close terminal" onClick={() => { if (sessionId && terminalApi) void apply(terminalApi.close(sessionId, terminal.id)) }}>×</button>
         </div>)}
-        <button className="grid size-6 shrink-0 place-items-center rounded-md text-sm text-faint hover:bg-accent hover:text-foreground" title="New terminal" onClick={() => void createTerminal()}>+</button>
+        <button className="grid size-6 shrink-0 place-items-center rounded-[6px] text-sm text-faint transition-colors hover:bg-accent hover:text-foreground" title="New terminal" onClick={() => void createTerminal()}>+</button>
       </div>
-      <div className="flex shrink-0 items-center gap-0.5 text-[10px] text-faint">
-        {active && active.status !== 'running' ? <button className="rounded px-1.5 py-1 hover:bg-accent hover:text-foreground" onClick={() => { if (sessionId && terminalApi) void apply(terminalApi.restart(sessionId, active.id)) }}>Restart</button> : null}
-        <button className="rounded px-1.5 py-1 font-mono hover:bg-accent hover:text-foreground" title="Split left/right" onClick={() => void split('horizontal')}>▯▯</button>
-        <button className="rounded px-1.5 py-1 font-mono hover:bg-accent hover:text-foreground" title="Split top/bottom" onClick={() => void split('vertical')}>▤</button>
-        <button className="grid size-6 place-items-center rounded text-sm hover:bg-accent hover:text-foreground" title="Hide terminal" onClick={() => onOpenChange(false)}>×</button>
+      <div className="flex shrink-0 items-center gap-0.5 text-[11px] text-faint">
+        {active && active.status !== 'running' ? <button className="rounded-[6px] px-2 py-1 hover:bg-accent hover:text-foreground" onClick={() => { if (sessionId && terminalApi) void apply(terminalApi.restart(sessionId, active.id)) }}>Restart</button> : null}
+        <button className="grid size-6 place-items-center rounded-[6px] hover:bg-accent hover:text-foreground" title="Split left/right" aria-label="Split left/right" onClick={() => void split('horizontal')}>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" className="size-3.5" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M8 2.5v11" /></svg>
+        </button>
+        <button className="grid size-6 place-items-center rounded-[6px] hover:bg-accent hover:text-foreground" title="Split top/bottom" aria-label="Split top/bottom" onClick={() => void split('vertical')}>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" className="size-3.5" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M2 8h12" /></svg>
+        </button>
+        <button className="grid size-6 place-items-center rounded-[6px] text-sm hover:bg-accent hover:text-foreground" title="Hide terminal" onClick={() => onOpenChange(false)}>×</button>
       </div>
     </div>
-    <div className="h-[calc(100%-32px)] min-h-0 overflow-hidden">
+    <div className="h-[calc(100%-34px)] min-h-0 overflow-hidden">
       {loading && !state ? <div className="grid h-full place-items-center text-[10px] text-faint">Starting terminal…</div> : !sessionId ? <div className="grid h-full place-items-center text-[10px] text-faint">Select a chat to open its isolated terminal.</div> : state?.layout ? <Layout key={sessionId} layout={state.layout} sessionId={sessionId} byId={byId} activePaneId={state.activePaneId} activate={(paneId, terminalId) => { if (terminalApi && (state.activePaneId !== paneId || state.activeTerminalId !== terminalId)) void apply(terminalApi.setLayout(sessionId, state.layout, paneId, terminalId)) }} persistRatio={persistSplitRatio} path={[]} onError={fail} /> : <div className="grid h-full place-items-center"><button className="rounded border border-border-strong px-3 py-1.5 text-[11px]" onClick={() => void createTerminal()}>New terminal</button></div>}
     </div>
   </section>

@@ -189,19 +189,19 @@ function harnessDotClasses(state: HarnessStatus['state'] | undefined): string {
 
 const paneTabClasses = (active: boolean): string =>
   cn(
-    'flex h-6 shrink-0 items-center gap-[5px] rounded-[5px] border border-transparent px-2.5 text-xs whitespace-nowrap transition-colors [&_svg]:size-3',
+    'flex h-[26px] shrink-0 items-center gap-1.5 rounded-[7px] border px-2.5 text-[12px] font-medium whitespace-nowrap transition-all duration-150 [&_svg]:size-3.5',
     active
-      ? 'border-primary/20 bg-primary/[0.06] text-primary'
-      : 'text-faint hover:bg-accent hover:text-muted-foreground',
+      ? 'border-(--segmented-thumb-border) bg-(--segmented-thumb) text-strong shadow-(--segmented-thumb-shadow)'
+      : 'border-transparent text-muted-foreground hover:text-foreground',
   )
 
 const navButtonClasses = (active: boolean): string =>
   cn(
-    'relative flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] border px-2.5 text-xs font-medium whitespace-nowrap outline-none transition-[color,background-color,border-color,box-shadow]',
-    'focus-visible:border-primary/45 focus-visible:ring-2 focus-visible:ring-primary/15 [&_svg]:size-[14px]',
+    'relative flex h-[28px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium whitespace-nowrap outline-none transition-[color,background-color,border-color,box-shadow] duration-150',
+    'focus-visible:border-primary/45 focus-visible:ring-2 focus-visible:ring-primary/20 [&_svg]:size-[14px]',
     active
-      ? 'border-primary/20 bg-primary/[0.10] text-strong shadow-[0_1px_0_rgba(255,255,255,0.03),0_3px_10px_rgba(0,0,0,0.16)] [&_svg]:text-primary'
-      : 'border-transparent text-faint hover:border-border-soft hover:bg-accent/70 hover:text-foreground',
+      ? 'border-(--segmented-thumb-border) bg-(--segmented-thumb) text-strong shadow-(--segmented-thumb-shadow) [&_svg]:text-primary'
+      : 'border-transparent text-muted-foreground hover:bg-accent/55 hover:text-foreground',
   )
 
 export default function App() {
@@ -1789,25 +1789,25 @@ export default function App() {
           </div>
         ) : null}
         {pendingAppInspect && !captureOverlay ? (
-          <div role="dialog" aria-label="Inspected app info" className="app-no-drag flex w-[300px] flex-col gap-2 rounded-[10px] border border-border-strong bg-surface-1 p-3 shadow-[0_14px_40px_rgba(0,0,0,0.5)]">
-            <div className="flex min-w-0 items-center gap-[7px]">
-              <CameraIcon className="size-[13px] shrink-0 text-primary" />
-              <strong className="overflow-hidden font-mono text-[11px] text-ellipsis whitespace-nowrap">
+          <div role="dialog" aria-label="Inspected app info" className="app-no-drag flex w-[310px] flex-col gap-2 rounded-[14px] border border-border-strong/80 bg-popover/92 p-3.5 shadow-2xl backdrop-blur-2xl">
+            <div className="flex min-w-0 items-center gap-2">
+              <CameraIcon className="size-3.5 shrink-0 text-primary" />
+              <strong className="overflow-hidden font-mono text-[12px] text-ellipsis whitespace-nowrap">
                 External App Inspect
               </strong>
               {pendingAppInspect.mode && pendingAppInspect.mode !== 'full' ? (
-                <Badge variant="outline" className="text-[9px] font-normal text-primary border-primary/30">
+                <Badge variant="outline" className="border-primary/30 text-[10px] font-medium text-primary">
                   {pendingAppInspect.mode === 'area' ? 'Area' : 'Annotated'}
                 </Badge>
               ) : null}
-              <Badge variant="outline" className="ml-auto text-[9px] font-normal">
+              <Badge variant="outline" className="ml-auto text-[10px] font-medium">
                 {pendingAppInspect.scope}
               </Badge>
             </div>
-            <div className="flex flex-col gap-1 pl-[20px] text-[10px] text-muted-foreground font-mono">
+            <div className="flex flex-col gap-1 pl-[22px] font-mono text-[11px] text-muted-foreground">
               <div><span className="text-faint">Target:</span> {pendingAppInspect.displayLabel}</div>
               <div><span className="text-faint">Resolution:</span> {pendingAppInspect.width} × {pendingAppInspect.height}</div>
-              <div className="text-primary font-medium">✓ Sent to ND Chat Agent</div>
+              <div className="font-medium text-primary">✓ Sent to ND Chat Agent</div>
               {pendingAppInspect.copiedToClipboard ? <div className="text-faint">✓ Copied image to clipboard</div> : null}
             </div>
             <div className="flex flex-wrap gap-2 pt-1">
@@ -1815,7 +1815,7 @@ export default function App() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-auto rounded-md px-2.5 py-1 text-[11px]"
+                className="h-7 rounded-[7px] px-2.5 text-[11.5px]"
                 onClick={() => setPendingAppInspect(null)}
               >
                 Dismiss
@@ -1824,7 +1824,7 @@ export default function App() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-auto rounded-md px-2.5 py-1 text-[11px]"
+                className="h-7 rounded-[7px] px-2.5 text-[11.5px]"
                 title="Copy summary information for this application inspection"
                 onClick={() => {
                   navigator.clipboard.writeText(`App Inspect Info:\nScope: ${pendingAppInspect.scope}\nMode: ${pendingAppInspect.mode ?? 'full'}\nTarget: ${pendingAppInspect.displayLabel}\nResolution: ${pendingAppInspect.width}x${pendingAppInspect.height}`)
@@ -1888,18 +1888,18 @@ export default function App() {
         )}
       >
         <div className="flex min-w-0 flex-col gap-[7px]">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
             <TitlebarIconButton
               title={sessionsCollapsed ? 'Expand sessions sidebar' : 'Collapse sessions sidebar'}
               onClick={() => setSessionsCollapsed((collapsed) => !collapsed)}
             >
               <SidebarToggleIcon collapsed={sessionsCollapsed} />
             </TitlebarIconButton>
-            <span className="grid size-6 shrink-0 place-items-center rounded-[7px] border border-primary/30 bg-primary/10 text-sm font-extrabold tracking-[0.08em] text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">ND</span>
+            <span className="grid size-7 shrink-0 place-items-center rounded-[8px] bg-gradient-to-b from-[#2f9bff] to-[#0066e6] text-[11px] font-bold tracking-[0.04em] text-white shadow-[0_2px_8px_rgba(10,132,255,0.32),inset_0_1px_0_rgba(255,255,255,0.35)]">ND</span>
             <div
               role="group"
               aria-label="Workspace profile"
-              className="app-no-drag flex h-7 shrink-0 items-center rounded-[8px] border border-border-soft bg-inset p-[2px] shadow-[inset_0_1px_2px_rgba(0,0,0,0.16)]"
+              className="app-no-drag flex h-[28px] shrink-0 items-center rounded-[8px] border border-border-soft bg-(--segmented-track) p-[2px] shadow-[inset_0_1px_2px_rgba(0,0,0,0.12)]"
             >
               {(['general', 'coding'] as const).map((profile) => (
                 <button
@@ -1908,16 +1908,17 @@ export default function App() {
                   aria-pressed={workspaceProfile === profile}
                   disabled={workspaceProfile === null || workspaceProfilePending}
                   className={cn(
-                    'grid h-[22px] min-w-[52px] place-items-center rounded-[6px] border px-2 text-[9px] font-extrabold tracking-[0.06em] transition-[color,background-color,border-color,box-shadow] disabled:cursor-not-allowed disabled:opacity-50',
+                    'inline-flex h-[22px] min-w-[60px] items-center justify-center gap-1.5 rounded-[6px] border px-2 text-[10.5px] font-semibold tracking-[0.02em] transition-[color,background-color,border-color,box-shadow] disabled:cursor-not-allowed disabled:opacity-50',
                     workspaceProfile === profile
-                      ? (profile === 'general'
-                          ? 'border-sky-500/35 bg-sky-500/15 text-sky-700 shadow-[0_1px_3px_rgba(14,165,233,0.18)] dark:text-sky-400'
-                          : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-700 shadow-[0_1px_3px_rgba(16,185,129,0.18)] dark:text-emerald-400')
-                      : 'border-transparent text-faint hover:bg-accent hover:text-foreground',
+                      ? 'border-(--segmented-thumb-border) bg-(--segmented-thumb) text-strong shadow-(--segmented-thumb-shadow)'
+                      : 'border-transparent text-muted-foreground hover:text-foreground',
                   )}
                   title={profile === 'general' ? 'General: Create, learn, and explore — everyday AI, personal notes, browser & design' : 'Coding: Build, debug, and ship — developer workbench, git controls, files, terminal & QA'}
                   onClick={() => selectWorkspaceProfile(profile)}
                 >
+                  {workspaceProfile === profile ? (
+                    <span className={cn('size-1.5 rounded-full', profile === 'general' ? 'bg-sky-500' : 'bg-emerald-500')} aria-hidden="true" />
+                  ) : null}
                   {profile === 'general' ? 'GENERAL' : 'CODING'}
                 </button>
               ))}
@@ -1926,16 +1927,16 @@ export default function App() {
               <div
                 role="group"
                 aria-label="Coding surface"
-                className="app-no-drag flex h-7 shrink-0 items-center rounded-[8px] border border-border-soft bg-inset p-[2px] shadow-[inset_0_1px_2px_rgba(0,0,0,0.16)]"
+                className="app-no-drag flex h-[28px] shrink-0 items-center rounded-[8px] border border-border-soft bg-(--segmented-track) p-[2px] shadow-[inset_0_1px_2px_rgba(0,0,0,0.12)]"
               >
                 <button
                   type="button"
                   aria-pressed={surface === 'workbench'}
                   className={cn(
-                    'grid h-[22px] min-w-[32px] place-items-center rounded-[6px] border px-1.5 text-[9px] font-extrabold tracking-[0.08em] transition-[color,background-color,border-color,box-shadow]',
+                    'grid h-[22px] min-w-[34px] place-items-center rounded-[6px] border px-1.5 text-[10.5px] font-semibold tracking-[0.04em] transition-[color,background-color,border-color,box-shadow]',
                     surface === 'workbench'
-                      ? 'border-primary/25 bg-primary/12 text-primary shadow-[0_1px_3px_rgba(0,0,0,0.16)]'
-                      : 'border-transparent text-faint hover:bg-accent hover:text-foreground',
+                      ? 'border-(--segmented-thumb-border) bg-(--segmented-thumb) text-strong shadow-(--segmented-thumb-shadow)'
+                      : 'border-transparent text-muted-foreground hover:text-foreground',
                   )}
                   title="Use the ND coding workbench"
                   onClick={() => selectSurface('workbench')}
@@ -1946,10 +1947,10 @@ export default function App() {
                   type="button"
                   aria-pressed={surface === 'dsh'}
                   className={cn(
-                    'grid h-[22px] min-w-[36px] place-items-center rounded-[6px] border px-1.5 text-[9px] font-extrabold tracking-[0.08em] transition-[color,background-color,border-color,box-shadow]',
+                    'grid h-[22px] min-w-[38px] place-items-center rounded-[6px] border px-1.5 text-[10.5px] font-semibold tracking-[0.04em] transition-[color,background-color,border-color,box-shadow]',
                     surface === 'dsh'
-                      ? 'border-primary/25 bg-primary/12 text-primary shadow-[0_1px_3px_rgba(0,0,0,0.16)]'
-                      : 'border-transparent text-faint hover:bg-accent hover:text-foreground',
+                      ? 'border-(--segmented-thumb-border) bg-(--segmented-thumb) text-strong shadow-(--segmented-thumb-shadow)'
+                      : 'border-transparent text-muted-foreground hover:text-foreground',
                   )}
                   title="Use the DSH coding surface"
                   onClick={() => selectSurface('dsh')}
@@ -1959,11 +1960,8 @@ export default function App() {
               </div>
             ) : null}
             <div className="flex min-w-0 flex-col">
-              <div className="flex items-center gap-1.5">
-                <strong className="text-[13.5px] font-extrabold tracking-[0.04em] text-strong">ND-DSH</strong>
-                <span className={cn('rounded-full px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase', workspaceProfile === 'general' ? 'border border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-400' : 'border border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400')}>{workspaceProfile === 'general' ? 'General' : 'Coding'}</span>
-              </div>
-              <span className="overflow-hidden text-[11px] text-faint text-ellipsis whitespace-nowrap" title={workspaceProfile === 'general' ? 'Everyday AI · Create, learn, and explore' : (headerWorkspaceLabel && headerWorkspaceLabel !== 'No workspace' ? `${headerWorkspaceLabel} · Build, debug, and ship` : 'Build, debug, and ship')}>
+              <strong className="text-[13px] leading-tight font-semibold tracking-[-0.015em] text-strong">ND-DSH</strong>
+              <span className="overflow-hidden text-[11px] leading-tight text-faint text-ellipsis whitespace-nowrap" title={workspaceProfile === 'general' ? 'Everyday AI · Create, learn, and explore' : (headerWorkspaceLabel && headerWorkspaceLabel !== 'No workspace' ? `${headerWorkspaceLabel} · Build, debug, and ship` : 'Build, debug, and ship')}>
                 {workspaceProfile === 'general' ? 'Create, learn, and explore' : (headerWorkspaceLabel && headerWorkspaceLabel !== 'No workspace' ? `${headerWorkspaceLabel} · Build, debug, and ship` : 'Build, debug, and ship')}
               </span>
             </div>
@@ -1971,7 +1969,7 @@ export default function App() {
 
         </div>
         <nav className="app-no-drag flex min-w-0 items-center justify-center" aria-label="ND-DSH navigation">
-          <div className="flex min-w-0 items-center justify-center gap-0.5 rounded-lg border border-border-soft bg-surface-1/70 p-[3px] shadow-[inset_0_1px_0_rgba(255,255,255,0.025),0_4px_14px_rgba(0,0,0,0.12)]">
+          <div className="flex min-w-0 items-center justify-center gap-0.5 rounded-full border border-border-soft bg-(--segmented-track) p-[3px]">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -1986,17 +1984,17 @@ export default function App() {
             ))}
           </div>
         </nav>
-        <div className="app-no-drag flex min-w-0 items-center justify-end gap-[7px] overflow-hidden font-mono text-xs text-faint">
+        <div className="app-no-drag flex min-w-0 items-center justify-end gap-1.5 overflow-hidden font-mono text-xs text-faint">
           {needsYouCount > 0 ? (
             <button
               type="button"
               onClick={() => setNeedsYouInboxOpen((open) => !open)}
               title="Open Needs you decision inbox"
               aria-label={`Needs you: ${needsYouCount} item${needsYouCount === 1 ? '' : 's'} waiting`}
-              className="flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-warning/40 bg-warning/15 px-2 font-sans text-[11px] font-semibold text-warning transition-colors hover:bg-warning/25"
+              className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-full border border-warning/40 bg-warning/15 px-2.5 font-sans text-[11.5px] font-semibold text-warning transition-colors hover:bg-warning/25"
             >
               <span>Needs you</span>
-              <span className="grid min-w-[16px] place-items-center rounded-full bg-warning px-1 text-[10px] font-extrabold text-surface-0 tabular-nums">
+              <span className="grid min-w-[17px] place-items-center rounded-full bg-warning px-1 text-[10px] font-bold text-warning-foreground tabular-nums">
                 {needsYouCount}
               </span>
             </button>
@@ -2004,7 +2002,7 @@ export default function App() {
           {workspace?.binding === 'project' ? (
             <Badge
               variant="outline"
-              className="h-[17px] shrink-0 rounded-full border-primary/20 bg-primary/[0.06] px-[5px] font-sans text-[10px] font-extrabold tracking-[0.08em] text-primary"
+              className="h-[20px] shrink-0 rounded-full border-primary/25 bg-primary/[0.08] px-2 font-sans text-[10px] font-semibold tracking-[0.06em] text-primary"
             >
               SYNC
             </Badge>
@@ -2048,11 +2046,11 @@ export default function App() {
           </TitlebarIconButton>
         </div>
           {orgState ? (
-        <div className="app-no-drag col-span-3 flex min-w-0 items-center gap-[8px] overflow-x-auto pb-1 [&>*]:shrink-0">
-          <label className="flex items-center gap-[5px]">
-            <span className="text-[10px] font-semibold tracking-[0.1em] text-faint">COMPANY</span>
+        <div className="app-no-drag col-span-3 flex min-w-0 items-center gap-2 overflow-x-auto pb-1 pt-0.5 [&>*]:shrink-0">
+          <label className="flex items-center gap-1.5">
+            <span className="text-[10px] font-semibold tracking-[0.08em] text-muted-foreground">COMPANY</span>
                 <Select value={company?.id ?? ''} onValueChange={switchCompany}>
-                  <SelectTrigger size="sm" aria-label="Switch company" className="h-6! max-w-[220px]! min-w-0 gap-1.5 rounded-md border-border-strong bg-surface-1/50 px-2! text-xs! text-soft [&>svg]:size-3.5">
+                  <SelectTrigger size="sm" aria-label="Switch company" className="h-[26px]! max-w-[220px]! min-w-0 gap-1.5 rounded-[7px] border-border bg-surface-1/80 px-2.5! text-[12px]! font-medium text-foreground [&>svg]:size-3.5">
                     <SelectValue placeholder="No company" />
                   </SelectTrigger>
                   <SelectContent align="start" position="popper">
@@ -2062,7 +2060,7 @@ export default function App() {
               </label>
               <Dialog open={companyCreateOpen} onOpenChange={setCompanyCreateOpen}>
                 <DialogTrigger asChild>
-                  <Button variant="outline" size="xs" className="h-6 shrink-0 rounded-md px-2 text-xs" title="Create a new AI company">
+                  <Button variant="outline" size="xs" className="h-[26px] shrink-0 rounded-[7px] px-2.5 text-[11.5px]" title="Create a new AI company">
                     + New
                   </Button>
                 </DialogTrigger>
@@ -2086,7 +2084,7 @@ export default function App() {
               {company ? (
                 <button
                   type="button"
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-faint transition-colors hover:bg-destructive/10 hover:text-destructive"
+                  className="grid size-[26px] shrink-0 place-items-center rounded-[7px] text-faint transition-colors hover:bg-destructive/12 hover:text-destructive"
                   title={`Remove ${company.name} from ND`}
                   aria-label={`Remove company ${company.name} from ND`}
                   onClick={() => setRemoveCompanyId(company.id)}
@@ -2130,10 +2128,11 @@ export default function App() {
                   </DialogFooter>
                 </DialogContent>
               </Dialog>
-              <label className="flex items-center gap-[5px]">
-                <span className="text-[10px] font-semibold tracking-[0.1em] text-faint">PROJECT</span>
+              <span className="mx-0.5 h-3.5 w-px bg-border-soft" aria-hidden="true" />
+              <label className="flex items-center gap-1.5">
+                <span className="text-[10px] font-semibold tracking-[0.08em] text-muted-foreground">PROJECT</span>
                 <Select value={isPersonalActive ? PERSONAL_PROJECT_ID : (project?.id ?? '')} onValueChange={(val) => { if (val) switchProject(val) }}>
-                  <SelectTrigger size="sm" aria-label="Switch project" className="h-6! max-w-[220px]! min-w-0 gap-1.5 rounded-md border-border-strong bg-surface-1/50 px-2! text-xs! text-soft [&>svg]:size-3.5">
+                  <SelectTrigger size="sm" aria-label="Switch project" className="h-[26px]! max-w-[220px]! min-w-0 gap-1.5 rounded-[7px] border-border bg-surface-1/80 px-2.5! text-[12px]! font-medium text-foreground [&>svg]:size-3.5">
                     <SelectValue placeholder="No project" />
                   </SelectTrigger>
                   <SelectContent align="start" position="popper">
@@ -2142,7 +2141,7 @@ export default function App() {
                   </SelectContent>
                 </Select>
               </label>
-              <Button variant="outline" size="xs" className="h-6 rounded-md px-2 text-xs" onClick={() => { switchToWorkbench('company'); setCompanyView('operations') }}>
+              <Button variant="outline" size="xs" className="h-[26px] rounded-[7px] px-2.5 text-[11.5px]" onClick={() => { switchToWorkbench('company'); setCompanyView('operations') }}>
                 Manage
               </Button>
               {showGitControls && workspace?.root ? <ProjectGitControls key={`${workspace.projectId ?? 'workspace'}:${workspace.root}:${workspace.binding ?? 'standalone'}`} root={workspace.root} editable={gitEditable} workspaceBinding={workspace.binding} onError={notify} /> : null}
@@ -2279,30 +2278,32 @@ export default function App() {
 
               <section aria-hidden={view !== 'agent'} className={cn('absolute inset-0 overflow-hidden', view === 'agent' && !workspaceCollapsed ? 'flex' : 'hidden')}>
                 <div className="flex h-full w-full min-w-0 flex-col overflow-hidden">
-                  <div className="flex shrink-0 items-center gap-[3px] border-b border-border-soft bg-secondary px-2 py-1" role="tablist" aria-label="Agent workspace panes">
-                    {workspaceProfile === 'general' ? (
-                      <>
-                        <button className={paneTabClasses(agentPane === 'browser')} onClick={() => setAgentPane('browser')}>
-                          <BrowserIcon />
-                          <span>Browser</span>
-                        </button>
-                        <button className={paneTabClasses(agentPane === 'files')} onClick={() => setAgentPane('files')}>
-                          <FileIcon />
-                          <span>Files & Notes</span>
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button className={paneTabClasses(agentPane === 'files')} onClick={() => setAgentPane('files')}>
-                          <FileIcon />
-                          <span>Files</span>
-                        </button>
-                        <button className={paneTabClasses(agentPane === 'browser')} onClick={() => setAgentPane('browser')}>
-                          <BrowserIcon />
-                          <span>Browser</span>
-                        </button>
-                      </>
-                    )}
+                  <div className="flex h-[38px] shrink-0 items-center border-b border-border-soft bg-sidebar/80 px-2.5 backdrop-blur-xl">
+                    <div className="flex items-center gap-0.5 rounded-[9px] border border-border-soft bg-(--segmented-track) p-[2px]" role="tablist" aria-label="Agent workspace panes">
+                      {workspaceProfile === 'general' ? (
+                        <>
+                          <button className={paneTabClasses(agentPane === 'browser')} onClick={() => setAgentPane('browser')}>
+                            <BrowserIcon />
+                            <span>Browser</span>
+                          </button>
+                          <button className={paneTabClasses(agentPane === 'files')} onClick={() => setAgentPane('files')}>
+                            <FileIcon />
+                            <span>Files & Notes</span>
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button className={paneTabClasses(agentPane === 'files')} onClick={() => setAgentPane('files')}>
+                            <FileIcon />
+                            <span>Files</span>
+                          </button>
+                          <button className={paneTabClasses(agentPane === 'browser')} onClick={() => setAgentPane('browser')}>
+                            <BrowserIcon />
+                            <span>Browser</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                   <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                     {agentPane === 'files' ? (
@@ -2325,26 +2326,26 @@ export default function App() {
                             ) : (
                               <>
                                 {openFileTabs.length ? (
-                                  <div className="flex shrink-0 items-stretch overflow-x-auto border-b border-border-soft bg-secondary" role="tablist" aria-label="Open files">
+                                  <div className="flex h-[34px] shrink-0 items-stretch overflow-x-auto border-b border-border-soft bg-sidebar/75 [scrollbar-width:none]" role="tablist" aria-label="Open files">
                                     {openFileTabs.map((tab) => {
                                       const active = selectedFile?.relativePath === tab.relativePath
                                       return (
                                         <div
                                           key={tab.relativePath}
                                           className={cn(
-                                            'group flex max-w-[220px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-border-soft px-[11px] py-[7px] text-[11px] font-medium transition-colors',
-                                            active ? 'bg-surface-0 text-strong' : 'text-soft hover:bg-accent/60'
+                                            'group flex max-w-[220px] shrink-0 cursor-pointer items-center gap-1.5 border-r border-border-soft px-3 text-[12px] font-medium transition-colors',
+                                            active ? 'bg-surface-0 text-strong shadow-[inset_0_1.5px_0_var(--primary)]' : 'text-soft hover:bg-accent/60 hover:text-foreground'
                                           )}
                                           title={tab.relativePath}
                                           onClick={() => setSelectedFile(tab)}
                                         >
-                                          <FileIcon style={{ color: fileAccent(tab.relativePath) }} className="size-[13px] shrink-0" />
+                                          <FileIcon style={{ color: fileAccent(tab.relativePath) }} className="size-[13.5px] shrink-0" />
                                           <span className="truncate">{tab.relativePath.split(/[\\/]/).at(-1)}</span>
                                           <button
                                             type="button"
                                             aria-label={`Close ${tab.relativePath}`}
                                             className={cn(
-                                              'ml-0.5 shrink-0 rounded px-1 text-[11px] leading-none text-faint hover:bg-border-soft hover:text-foreground',
+                                              'ml-0.5 grid size-4 shrink-0 place-items-center rounded-full text-[11px] leading-none text-faint transition-colors hover:bg-border-soft hover:text-foreground',
                                               active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                                             )}
                                             onClick={(e) => { e.stopPropagation(); closeFileTab(tab.relativePath) }}
@@ -2659,29 +2660,29 @@ export default function App() {
         }}
       />
       {pendingPick ? (
-        <div role="dialog" aria-label="Picked element" className="fixed right-4 bottom-[46px] z-[150] flex w-[300px] flex-col gap-2 rounded-[10px] border border-border-strong bg-surface-1 p-3 shadow-[0_14px_40px_rgba(0,0,0,0.5)]">
-          <div title={pendingPick.hover} className="flex min-w-0 cursor-help items-center gap-[7px]">
-            <CrosshairIcon className="size-[13px] shrink-0 text-primary" />
-            <strong className="overflow-hidden font-mono text-[11px] text-ellipsis whitespace-nowrap">{pendingPick.shortName}</strong>
-            <span className="overflow-hidden text-[9px] text-faint text-ellipsis whitespace-nowrap">{pendingPick.targetTitle}</span>
+        <div role="dialog" aria-label="Picked element" className="fixed right-4 bottom-[46px] z-[150] flex w-[310px] flex-col gap-2 rounded-[14px] border border-border-strong/80 bg-popover/92 p-3.5 shadow-2xl backdrop-blur-2xl">
+          <div title={pendingPick.hover} className="flex min-w-0 cursor-help items-center gap-2">
+            <CrosshairIcon className="size-3.5 shrink-0 text-primary" />
+            <strong className="overflow-hidden font-mono text-[12px] text-ellipsis whitespace-nowrap">{pendingPick.shortName}</strong>
+            <span className="overflow-hidden text-[11px] text-faint text-ellipsis whitespace-nowrap">{pendingPick.targetTitle}</span>
           </div>
           {pendingPick.element.selector ? (
-            <div title={pendingPick.element.selector} className="flex min-w-0 items-center gap-[6px] pl-[19px]">
-              <span className="overflow-hidden font-mono text-[9px] text-faint text-ellipsis whitespace-nowrap">{pendingPick.element.selector}</span>
+            <div title={pendingPick.element.selector} className="flex min-w-0 items-center gap-[6px] pl-[22px]">
+              <span className="overflow-hidden font-mono text-[11px] text-faint text-ellipsis whitespace-nowrap">{pendingPick.element.selector}</span>
             </div>
           ) : null}
           {pendingPick.element.source ? (
-            <div title={`Dev-build source location: ${pendingPick.element.source}`} className="flex min-w-0 items-center gap-[5px] pl-[19px]">
-              <FileIcon className="size-[10px] shrink-0 text-faint" />
-              <span className="overflow-hidden font-mono text-[9px] text-faint text-ellipsis whitespace-nowrap">{pendingPick.element.source}</span>
+            <div title={`Dev-build source location: ${pendingPick.element.source}`} className="flex min-w-0 items-center gap-[5px] pl-[22px]">
+              <FileIcon className="size-[11px] shrink-0 text-faint" />
+              <span className="overflow-hidden font-mono text-[11px] text-faint text-ellipsis whitespace-nowrap">{pendingPick.element.source}</span>
             </div>
           ) : null}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-auto rounded-md px-2.5 py-1 text-[11px]"
+              className="h-7 rounded-[7px] px-2.5 text-[11.5px]"
               onClick={() => void addElementToChat()}
             >
               Add to chat
@@ -2690,7 +2691,7 @@ export default function App() {
               type="button"
               variant="outline"
               size="sm"
-              className="h-auto rounded-md px-2.5 py-1 text-[11px]"
+              className="h-7 rounded-[7px] px-2.5 text-[11.5px]"
               onClick={() => setPendingPick(null)}
             >
               Discard
@@ -2699,7 +2700,7 @@ export default function App() {
               type="button"
               variant="outline"
               size="sm"
-              className="h-auto rounded-md px-2.5 py-1 text-[11px]"
+              className="h-7 rounded-[7px] px-2.5 text-[11.5px]"
               title="Copy the full element context (selector, styles, source, HTML) the agent would receive"
               onClick={copyPickedElementContext}
             >
@@ -2709,7 +2710,7 @@ export default function App() {
               type="button"
               variant="outline"
               size="sm"
-              className="h-auto rounded-md px-2.5 py-1 text-[11px]"
+              className="h-7 rounded-[7px] px-2.5 text-[11.5px]"
               title="Copy the CSS selector path for this element"
               onClick={copyPickedSelector}
             >
@@ -2720,7 +2721,7 @@ export default function App() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-auto rounded-md px-2.5 py-1 text-[11px]"
+                className="h-7 rounded-[7px] px-2.5 text-[11.5px]"
                 title="Copy the cropped screenshot of this element"
                 onClick={copyPickedShot}
               >
@@ -2731,33 +2732,33 @@ export default function App() {
         </div>
       ) : null}
       {pendingAppInspect ? (
-        <div role="dialog" aria-label="Inspected app info" className={cn('fixed right-4 z-[150] flex w-[300px] flex-col gap-2 rounded-xl border border-border-strong bg-surface-1/95 p-3 shadow-2xl backdrop-blur-xl', pendingPick ? 'bottom-[210px]' : 'bottom-[46px]')}>
-          <div className="flex min-w-0 items-center gap-[7px]">
-            <CameraIcon className="size-[13px] shrink-0 text-primary" />
-            <strong className="overflow-hidden font-mono text-[11px] text-ellipsis whitespace-nowrap">
+        <div role="dialog" aria-label="Inspected app info" className={cn('fixed right-4 z-[150] flex w-[310px] flex-col gap-2 rounded-[14px] border border-border-strong/80 bg-popover/92 p-3.5 shadow-2xl backdrop-blur-2xl', pendingPick ? 'bottom-[216px]' : 'bottom-[46px]')}>
+          <div className="flex min-w-0 items-center gap-2">
+            <CameraIcon className="size-3.5 shrink-0 text-primary" />
+            <strong className="overflow-hidden font-mono text-[12px] text-ellipsis whitespace-nowrap">
               {pendingAppInspect.scope === 'external' ? 'External App Inspect' : 'Internal App Inspect'}
             </strong>
             {pendingAppInspect.mode && pendingAppInspect.mode !== 'full' ? (
-              <Badge variant="outline" className="text-[9px] font-normal text-primary border-primary/30">
+              <Badge variant="outline" className="border-primary/30 text-[10px] font-medium text-primary">
                 {pendingAppInspect.mode === 'area' ? 'Area' : 'Annotated'}
               </Badge>
             ) : null}
-            <Badge variant="outline" className="ml-auto text-[9px] font-normal">
+            <Badge variant="outline" className="ml-auto text-[10px] font-medium">
               {pendingAppInspect.scope}
             </Badge>
           </div>
-          <div className="flex flex-col gap-1 pl-[20px] text-[10px] text-muted-foreground font-mono">
+          <div className="flex flex-col gap-1 pl-[22px] font-mono text-[11px] text-muted-foreground">
             <div><span className="text-faint">Target:</span> {pendingAppInspect.displayLabel}</div>
             <div><span className="text-faint">Resolution:</span> {pendingAppInspect.width} × {pendingAppInspect.height}</div>
-            <div className="text-primary font-medium">✓ Sent to ND Chat Agent</div>
+            <div className="font-medium text-primary">✓ Sent to ND Chat Agent</div>
             {pendingAppInspect.copiedToClipboard ? <div className="text-faint">✓ Copied image to clipboard</div> : null}
           </div>
-          <div className="flex flex-wrap gap-2 pt-1">
+          <div className="flex flex-wrap gap-1.5 pt-0.5">
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-auto rounded-md px-2.5 py-1 text-[11px]"
+              className="h-7 rounded-[7px] px-2.5 text-[11.5px]"
               onClick={() => setPendingAppInspect(null)}
             >
               Dismiss
@@ -2766,7 +2767,7 @@ export default function App() {
               type="button"
               variant="outline"
               size="sm"
-              className="h-auto rounded-md px-2.5 py-1 text-[11px]"
+              className="h-7 rounded-[7px] px-2.5 text-[11.5px]"
               title="Copy summary information for this application inspection"
               onClick={() => {
                 navigator.clipboard.writeText(`App Inspect Info:\nScope: ${pendingAppInspect.scope}\nMode: ${pendingAppInspect.mode ?? 'full'}\nTarget: ${pendingAppInspect.displayLabel}\nResolution: ${pendingAppInspect.width}x${pendingAppInspect.height}`)
@@ -2780,7 +2781,7 @@ export default function App() {
         </div>
       ) : null}
       {appInspectCountdown !== null ? (
-        <div role="status" className="fixed right-[18px] bottom-[38px] z-[160] max-w-[min(420px,calc(100vw-36px))] rounded-xl border border-border-strong bg-popover/95 px-3.5 py-2 text-xs text-soft shadow-2xl backdrop-blur-xl">
+        <div role="status" className="fixed right-[18px] bottom-[38px] z-[160] max-w-[min(420px,calc(100vw-36px))] rounded-[14px] border border-border-strong/80 bg-popover/92 px-3.5 py-2 text-[12px] text-soft shadow-2xl backdrop-blur-2xl">
           {`Screen capture in ${appInspectCountdown}s — switch to the app you want to inspect`}
         </div>
       ) : null}

@@ -44,18 +44,18 @@ interface WindowPalette {
 
 const WINDOW_PALETTES: Record<EffectiveTheme, WindowPalette> = {
   light: {
-    backgroundColor: '#f4f5f7',
-    titleBar: { color: '#eef0f3', symbolColor: '#1a2027', height: 38 },
+    backgroundColor: '#f5f5f7',
+    titleBar: { color: '#f3f3f6', symbolColor: '#1d1d1f', height: 40 },
   },
   dark: {
-    backgroundColor: '#0b0d10',
-    titleBar: { color: '#101319', symbolColor: '#c5cad3', height: 38 },
+    backgroundColor: '#111215',
+    titleBar: { color: '#1b1c20', symbolColor: '#e5e5ea', height: 40 },
   },
 }
 
 const BROWSER_VIEW_BACKGROUND: Record<EffectiveTheme, string> = {
-  light: '#e9ebee',
-  dark: '#080a0d',
+  light: '#f5f5f7',
+  dark: '#141518',
 }
 
 const VALID_MODES: readonly ThemeMode[] = ['system', 'light', 'dark']

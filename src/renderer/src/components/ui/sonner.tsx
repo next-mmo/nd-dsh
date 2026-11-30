@@ -43,12 +43,15 @@ const Toaster = ({ ...props }: ToasterProps) => {
         error: <OctagonXIcon className="size-4" />,
         loading: <Loader2Icon className="size-4 animate-spin" />,
       }}
+      toastOptions={{
+        className: 'rounded-[14px] border border-border-strong/80 backdrop-blur-2xl shadow-xl text-[12.5px]',
+      }}
       style={
         {
           '--normal-bg': 'var(--toast-bg)',
           '--normal-text': 'var(--toast-text)',
           '--normal-border': 'var(--toast-border)',
-          '--border-radius': 'var(--radius)',
+          '--border-radius': '14px',
         } as React.CSSProperties
       }
       {...props}

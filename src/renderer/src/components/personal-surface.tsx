@@ -27,10 +27,10 @@ interface PersonalSurfaceProps {
 
 const paneTabClasses = (active: boolean): string =>
   cn(
-    'flex h-6 shrink-0 items-center gap-[5px] rounded-[5px] border border-transparent px-2.5 text-xs whitespace-nowrap transition-colors [&_svg]:size-3',
+    'flex h-[26px] shrink-0 items-center gap-1.5 rounded-[7px] border px-2.5 text-[12px] font-medium whitespace-nowrap transition-all duration-150 [&_svg]:size-3.5',
     active
-      ? 'border-primary/20 bg-primary/[0.06] text-primary'
-      : 'text-faint hover:bg-accent hover:text-muted-foreground',
+      ? 'border-(--segmented-thumb-border) bg-(--segmented-thumb) text-strong shadow-(--segmented-thumb-shadow)'
+      : 'border-transparent text-muted-foreground hover:text-foreground',
   )
 
 /**
@@ -58,16 +58,18 @@ export function PersonalSurface({
 }: PersonalSurfaceProps): ReactNode {
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center gap-[3px] border-b border-border-soft bg-secondary px-2 py-1" role="tablist" aria-label="Personal panes">
-        <button className={paneTabClasses(pane === 'records')} onClick={() => onPaneChange('records')}>
-          <SparkIcon />
-          <span>Records</span>
-        </button>
-        <button className={paneTabClasses(pane === 'browser')} onClick={() => onPaneChange('browser')}>
-          <BrowserIcon />
-          <span>Browser</span>
-        </button>
-        <span className="ml-1 truncate text-[10px] text-faint">
+      <div className="flex h-[38px] shrink-0 items-center gap-2.5 border-b border-border-soft bg-sidebar/80 px-2.5 backdrop-blur-xl">
+        <div className="flex items-center gap-0.5 rounded-[9px] border border-border-soft bg-(--segmented-track) p-[2px]" role="tablist" aria-label="Personal panes">
+          <button className={paneTabClasses(pane === 'records')} onClick={() => onPaneChange('records')}>
+            <SparkIcon />
+            <span>Records</span>
+          </button>
+          <button className={paneTabClasses(pane === 'browser')} onClick={() => onPaneChange('browser')}>
+            <BrowserIcon />
+            <span>Browser</span>
+          </button>
+        </div>
+        <span className="truncate text-[11.5px] text-faint">
           {pane === 'browser' ? 'Personal browsing — your own, not company work' : 'Notes, captures, and chats'}
         </span>
       </div>

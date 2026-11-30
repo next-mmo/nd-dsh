@@ -61,16 +61,16 @@ export function OrganizationDashboard({ workspace, onOpenDeepSeek, onAskAgent, o
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-border-soft bg-sidebar px-3">
+      <div className="flex h-[48px] shrink-0 items-center justify-between border-b border-border-soft bg-sidebar/80 px-4 backdrop-blur-xl">
         <div className="min-w-0">
-          <strong className="block truncate text-sm">{company?.name ?? 'AI Company'}</strong>
-          <span className="block truncate text-[10px] text-faint">{project?.name ?? 'Company-wide'} · software delivery operating system</span>
+          <strong className="block truncate text-[15px] font-semibold tracking-[-0.015em] text-strong">{company?.name ?? 'AI Company'}</strong>
+          <span className="block truncate text-[11.5px] text-faint">{project?.name ?? 'Company-wide'} · software delivery operating system</span>
         </div>
         <div className="flex items-center gap-2">
           {activeRun ? (
             <button
               type="button"
-              className="h-7 rounded-md border border-destructive/30 bg-destructive/[0.06] px-2.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/[0.12] disabled:pointer-events-none disabled:opacity-50"
+              className="h-7 rounded-[8px] border border-destructive/30 bg-destructive/[0.08] px-2.5 text-[12px] font-medium text-destructive transition-colors hover:bg-destructive/[0.14] disabled:pointer-events-none disabled:opacity-50"
               disabled={cancelingRunId !== null}
               aria-label={`Cancel ${activeRunLabel}`}
               title={`Cancel ${activeRunLabel} (${activeRun.kind}, session ${activeRun.sessionId}); other workers continue.`}
@@ -79,7 +79,7 @@ export function OrganizationDashboard({ workspace, onOpenDeepSeek, onAskAgent, o
               <span className="block max-w-[190px] truncate">{cancelingRunId === activeRun.id ? 'Canceling…' : `Cancel ${activeRunLabel}`}</span>
             </button>
           ) : null}
-          <div className="flex items-center rounded-md border border-border-strong bg-secondary p-0.5">
+          <div className="flex items-center gap-0.5 rounded-[9px] border border-border-soft bg-(--segmented-track) p-[2.5px]">
             <button type="button" className={viewButton(companyView === 'workspace')} onClick={() => onCompanyViewChange('workspace')}>Company Workspace</button>
             <button type="button" className={viewButton(companyView === 'collaboration')} onClick={() => onCompanyViewChange('collaboration')}>Team</button>
             <button type="button" className={viewButton(companyView === 'operations')} onClick={() => onCompanyViewChange('operations')}>Operations</button>
@@ -128,8 +128,8 @@ export function OrganizationDashboard({ workspace, onOpenDeepSeek, onAskAgent, o
 
 function viewButton(active: boolean): string {
   return active
-    ? 'h-7 rounded-[5px] bg-background px-2.5 text-xs font-medium text-foreground shadow-sm'
-    : 'h-7 rounded-[5px] px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground'
+    ? 'h-[26px] rounded-[7px] border border-(--segmented-thumb-border) bg-(--segmented-thumb) px-2.5 text-[12px] font-medium text-strong shadow-(--segmented-thumb-shadow)'
+    : 'h-[26px] rounded-[7px] border border-transparent px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground'
 }
 
 function errorMessage(cause: unknown): string {

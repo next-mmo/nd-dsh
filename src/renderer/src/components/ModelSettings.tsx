@@ -22,20 +22,20 @@ const API_FORMATS = [
 ]
 
 const miniIconButton = cn(
-  'grid size-[26px] shrink-0 place-items-center rounded-[5px] text-(--models-faint) transition-colors',
+  'grid size-[28px] shrink-0 place-items-center rounded-[8px] text-(--models-faint) transition-colors',
   'hover:bg-(--models-field) hover:text-(--models-text) [&_svg]:size-3.5',
 )
 
 const pillBadge = (enabled: boolean | undefined): string =>
   cn(
-    'rounded-full border px-[9px] py-[3px] text-[11px] font-semibold',
+    'rounded-full border px-2.5 py-[3px] text-[11px] font-semibold',
     enabled
-      ? 'border-[rgba(34,197,94,0.35)] bg-(--models-green-soft) text-(--models-green)'
+      ? 'border-primary/30 bg-(--models-green-soft) text-(--models-green)'
       : 'border-(--models-border-2) bg-(--models-field) text-(--models-faint)',
   )
 
 const scopeButton = cn(
-  'rounded-md border border-(--models-border-2) bg-(--models-field) px-2.5 py-1 text-[11px] text-(--models-muted) transition-colors',
+  'rounded-[8px] border border-(--models-border-2) bg-(--models-field) px-3 py-1.5 text-[12px] font-medium text-(--models-muted) transition-colors',
   'hover:text-(--models-text) disabled:pointer-events-none disabled:opacity-45',
 )
 

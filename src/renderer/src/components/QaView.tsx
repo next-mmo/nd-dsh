@@ -60,10 +60,10 @@ export function QaView({ active, workspaceRoot, onError, onAskAgent }: QaViewPro
   }
 
   return (
-    <div className="flex h-full flex-col gap-3.5 overflow-y-auto px-[22px] py-[18px]" aria-hidden={!active}>
+    <div className="flex h-full flex-col gap-4 overflow-y-auto px-[26px] py-[22px]" aria-hidden={!active}>
       <div>
-        <h1 className="m-0 text-base font-bold">Project checks</h1>
-        <p className="mb-0 mt-1 max-w-[640px] text-[10px]/[1.5] text-faint">
+        <h1 className="m-0 text-[18px] font-semibold tracking-[-0.02em] text-strong">Project checks</h1>
+        <p className="mb-0 mt-1 max-w-[640px] text-[12.5px]/[1.55] text-faint">
           Run this project's own quality checks — tests, lint, type check, build — and see in plain words what passes.
           When something fails, send it to the agent with one click and let it fix the problem.
         </p>
@@ -75,8 +75,8 @@ export function QaView({ active, workspaceRoot, onError, onAskAgent }: QaViewPro
           body="Open a project folder first — its checks will show up here automatically."
         />
       ) : !qaState ? (
-        <div className="flex min-w-0 items-center rounded-lg border border-border-soft bg-surface-1 px-[13px] py-[11px]">
-          <strong className="text-xs font-semibold text-foreground">Looking for checks…</strong>
+        <div className="flex min-w-0 items-center rounded-[12px] border border-border-soft bg-surface-1 px-4 py-3">
+          <strong className="text-[13px] font-semibold text-foreground">Looking for checks…</strong>
         </div>
       ) : projectSuites.length === 0 ? (
         <EmptyCard
@@ -86,7 +86,7 @@ export function QaView({ active, workspaceRoot, onError, onAskAgent }: QaViewPro
             <Button
               type="button"
               variant="secondary"
-              className="rounded-md px-2.5 py-1 text-[11px]"
+              size="sm"
               onClick={() => onAskAgent('Set up quality checks for this project: add test, lint, and build scripts to package.json, install whatever they need, and make them all pass.')}
             >
               <SparkIcon /> Ask the agent to set up checks
@@ -107,7 +107,7 @@ export function QaView({ active, workspaceRoot, onError, onAskAgent }: QaViewPro
 
           <section>
             <div className="mb-2.5 flex items-center justify-between gap-3">
-              <h2 className="m-0 text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Checks</h2>
+              <h2 className="m-0 text-[11.5px] font-semibold tracking-[-0.005em] text-muted-foreground">Checks</h2>
               {runnable.length > 1 && !busy ? (
                 <Button type="button" variant="secondary" className="rounded-md px-2.5 py-1 text-[11px]" onClick={() => void runAll()}>
                   Run all

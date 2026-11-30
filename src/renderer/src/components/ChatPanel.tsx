@@ -53,6 +53,7 @@ import {
   ArchiveIcon,
   ArrowUpIcon,
   BrainIcon,
+  BrowserIcon,
   CalendarIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -2604,7 +2605,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
           <button
             type="button"
             className={cn(
-              'flex h-[24px] min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-xs transition-colors [&_svg]:size-3 [&_svg]:shrink-0',
+              'flex h-[28px] min-w-0 flex-1 items-center gap-1.5 rounded-[8px] px-2 text-left text-[12px] transition-colors [&_svg]:size-3.5 [&_svg]:shrink-0',
               section.active
                 ? 'bg-selected-row text-selected-row-foreground hover:bg-selected-row'
                 : 'text-soft hover:bg-accent hover:text-foreground',
@@ -2615,23 +2616,23 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
             <FolderIcon style={{ color: FOLDER_ACCENT }} />
             <span className="min-w-0 truncate font-medium">{section.name}</span>
             {section.active ? (
-              <span className="ml-auto flex shrink-0 items-center gap-1">
-                <span className="text-[9px] font-bold text-primary">ACTIVE</span>
-                <span className="text-[9px] font-semibold tabular-nums opacity-70">{section.entries.length}</span>
+              <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                <span className="text-[10px] font-semibold tracking-[0.04em] text-primary">ACTIVE</span>
+                <span className="text-[10.5px] font-semibold tabular-nums opacity-75">{section.entries.length}</span>
               </span>
             ) : (
-              <span className="ml-auto shrink-0 text-[10px] font-semibold tabular-nums text-faint">{section.entries.length}</span>
+              <span className="ml-auto shrink-0 text-[10.5px] font-semibold tabular-nums text-faint">{section.entries.length}</span>
             )}
           </button>
         </div>
         {!expanded ? null : (
           <div className="ml-[9px] flex flex-col gap-1 border-l border-border-soft pl-2">
             {section.entries.length === 0 ? (
-              <div className="px-1.5 py-0.5 text-[10px]/[1.5] text-faint">No chats</div>
+              <div className="px-1.5 py-0.5 text-[11px]/[1.5] text-faint">No chats</div>
             ) : groupByDate ? (
               section.groups.map((bucket) => (
                 <div key={bucket.group} className="flex flex-col gap-1">
-                  <span className="px-1.5 pt-0.5 text-[10px] font-medium text-faint">{bucket.group}</span>
+                  <span className="px-1.5 pt-0.5 text-[11px] font-medium text-faint">{bucket.group}</span>
                   {bucket.entries.map(renderSessionEntry)}
                 </div>
               ))
@@ -2770,11 +2771,11 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
         className={cn('flex h-full min-h-0 shrink-0 grow-0 flex-col overflow-hidden bg-sidebar', sessionsCollapsed && 'hidden')}
         style={sessionsCollapsed ? undefined : { width: sessionsWidthRef.current, flexBasis: sessionsWidthRef.current }}
       >
-        <div className="px-3 pb-1 pt-2">
+        <div className="px-3 pb-1.5 pt-2.5">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
-                className="flex w-full items-center gap-1.5 rounded-xl border border-border-soft bg-secondary px-3 py-[7px] text-xs font-medium text-soft transition-colors hover:border-border-strong hover:bg-accent hover:text-foreground [&_svg]:size-3.5"
+                className="flex h-[34px] w-full items-center gap-2 rounded-[10px] border border-border-soft bg-surface-1/90 bg-gradient-to-b from-white/[0.06] to-transparent px-3 text-[12.5px] font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08),var(--glass-rim)] transition-all hover:border-border-strong hover:bg-accent active:scale-[0.99] [&_svg]:size-3.5"
                 title="Start a new chat"
               >
                 <PlusIcon />
@@ -2783,7 +2784,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-(--radix-dropdown-menu-trigger-width)">
-              <DropdownMenuItem className="text-xs" onSelect={() => void handleNewSession()}>
+              <DropdownMenuItem className="text-[12.5px]" onSelect={() => void handleNewSession()}>
                 <PlusIcon />
                 <span>New Session</span>
               </DropdownMenuItem>
@@ -2793,7 +2794,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
                   {chatEngines.map((engine) => (
                     <DropdownMenuItem
                       key={engine.id}
-                      className="text-xs"
+                      className="text-[12.5px]"
                       title={`${engine.description}${engine.unavailableReason ? `\n${engine.unavailableReason}` : ''}`}
                       onSelect={() => startEngineDraft(engine.id)}
                     >
@@ -2809,14 +2810,14 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
 
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-2">
           <div className="mb-1.5 flex items-center justify-between gap-1">
-            <span className="min-w-0 truncate text-[11px] font-semibold text-faint">Workspaces</span>
+            <span className="min-w-0 truncate text-[11.5px] font-semibold text-faint">Workspaces</span>
             <div className="flex shrink-0 items-center gap-0.5">
-              <button className="grid size-[22px] place-items-center rounded-[5px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[13px]" title="Refresh sessions" onClick={() => { void refreshSessions({ userInitiated: true }); void refreshEngineSessions() }}>
+              <button className="grid size-[24px] place-items-center rounded-[6px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[13.5px]" title="Refresh sessions" onClick={() => { void refreshSessions({ userInitiated: true }); void refreshEngineSessions() }}>
                 <SearchIcon />
               </button>
               {archiveableIds.length > 0 ? (
                 <button
-                  className="grid size-[22px] place-items-center rounded-[5px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[13px]"
+                  className="grid size-[24px] place-items-center rounded-[6px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[13.5px]"
                   title="Archive this project's chats"
                   aria-label="Archive this project's chats"
                   onClick={() => setArchiveAllIds([...archiveableIds])}
@@ -2826,7 +2827,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               ) : null}
               <button
                 className={cn(
-                  'grid size-[22px] place-items-center rounded-[5px] transition-colors [&_svg]:size-[13px]',
+                  'grid size-[24px] place-items-center rounded-[6px] transition-colors [&_svg]:size-[13.5px]',
                   showArchived ? 'bg-accent text-primary' : 'text-faint hover:bg-accent hover:text-foreground',
                 )}
                 title={showArchived ? 'Showing archived chats' : 'Show archived chats'}
@@ -2836,19 +2837,19 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
                 <ArchiveIcon />
               </button>
               {onOpenSettings ? (
-                <button className="grid size-[22px] place-items-center rounded-[5px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[13px]" onClick={() => onOpenSettings()} title="Settings">
+                <button className="grid size-[24px] place-items-center rounded-[6px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[13.5px]" onClick={() => onOpenSettings()} title="Settings">
                   <SettingsIcon />
                 </button>
               ) : null}
               <button
-                className="grid size-[22px] place-items-center rounded-[5px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[13px]"
+                className="grid size-[24px] place-items-center rounded-[6px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[13.5px]"
                 title="Create project in Google AI Studio (https://aistudio.google.com/apps)"
                 aria-label="Create project in Google AI Studio"
                 onClick={() => onOpenLink?.('https://aistudio.google.com/apps')}
               >
-                <ExternalIcon className="size-[13px]" />
+                <ExternalIcon className="size-[13.5px]" />
               </button>
-              <button className="grid size-[22px] place-items-center rounded-[5px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[13px]" title="New session" onClick={() => void handleNewSession()}>
+              <button className="grid size-[24px] place-items-center rounded-[6px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[13.5px]" title="New session" onClick={() => void handleNewSession()}>
                 <PlusIcon />
               </button>
             </div>
@@ -2884,19 +2885,19 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
             </div>
           ) : null}
 
-          <div className="mt-1.5 flex flex-col gap-1.5">
+          <div className="mt-2 flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 px-1.5">
-                <span className="text-[10px] font-semibold tracking-[0.08em] text-faint">CHATS</span>
+                <span className="text-[10.5px] font-semibold tracking-[0.07em] text-faint">CHATS</span>
                 {sessionsLoaded ? (
-                  <span className="inline-flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-accent px-1.5 text-[9px] font-semibold tabular-nums text-muted-foreground">
+                  <span className="inline-flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-accent px-1.5 text-[10px] font-semibold tabular-nums text-muted-foreground">
                     {totalListedChats}
                   </span>
                 ) : null}
               </div>
               <div className="flex items-center gap-0.5">
                 <button
-                  className="grid size-[22px] shrink-0 place-items-center rounded-[5px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[13px]"
+                  className="grid size-[24px] shrink-0 place-items-center rounded-[6px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[13.5px]"
                   title="New chat"
                   aria-label="New chat"
                   onClick={() => void handleNewSession()}
@@ -2905,7 +2906,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
                 </button>
                 <button
                   className={cn(
-                    'grid size-[22px] shrink-0 place-items-center rounded-[5px] transition-colors [&_svg]:size-[13px]',
+                    'grid size-[24px] shrink-0 place-items-center rounded-[6px] transition-colors [&_svg]:size-[13.5px]',
                     groupByDate ? 'bg-accent text-primary' : 'text-faint hover:bg-accent hover:text-foreground',
                   )}
                   title={groupByDate ? 'Chats grouped by date' : 'Chats listed together'}
@@ -2942,7 +2943,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
         </div>
 
         <footer className="mt-auto border-t border-border-soft px-3 py-2">
-          <button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-soft transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[15px] [&_svg]:text-faint" onClick={() => onOpenSettings?.()} title="Settings">
+          <button className="flex w-full items-center gap-2 rounded-[9px] px-2.5 py-2 text-[12.5px] font-medium text-soft transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[15px] [&_svg]:text-faint" onClick={() => onOpenSettings?.()} title="Settings">
             <SettingsIcon />
             <span>Settings</span>
           </button>
@@ -2994,8 +2995,8 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
       </Dialog>
 
       <aside className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-0', threadCollapsed && 'hidden')}>
-        <header className="flex h-[38px] shrink-0 items-center justify-between border-b border-border-soft bg-sidebar px-2.5">
-          <div className="flex min-w-0 flex-1 flex-row items-center gap-2">
+        <header className="flex h-[42px] shrink-0 items-center justify-between border-b border-border-soft bg-sidebar/80 px-3 backdrop-blur-xl">
+          <div className="flex min-w-0 flex-1 flex-row items-center gap-2.5">
             {activeSession || activeEngineSession || draftEngineId !== null ? (
               <ChatAvatar
                 name={
@@ -3007,7 +3008,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
                 }
                 fallbackName={onHarnessThread ? 'ND' : activeEngineName}
                 seed={activeSession?.sessionId ?? activeEngineSession?.sessionId ?? activeEngineId}
-                size={24}
+                size={26}
                 status={
                   busy
                     ? 'busy'
@@ -3019,9 +3020,9 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               />
             ) : null}
             <div className="flex min-w-0 flex-1 flex-col justify-center gap-px">
-              <span className="m-0 text-[8px]/[1.2] tracking-[0.1em] text-faint">{onHarnessThread ? 'ACTIVE THREAD' : 'ENGINE THREAD'}</span>
+              <span className="m-0 text-[10px]/[1.2] font-medium tracking-[0.06em] text-faint">{onHarnessThread ? 'ACTIVE THREAD' : 'ENGINE THREAD'}</span>
               <strong
-                className="truncate text-[11px]/[1.25] font-normal text-foreground"
+                className="truncate text-[13px]/[1.25] font-semibold tracking-[-0.01em] text-foreground"
                 title={activeSession ? sessionTitle(activeSession) : undefined}
               >
                 {activeSession
@@ -3042,9 +3043,9 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               aria-label={splitMode ? 'Switch to single chat view' : 'Open multi-chat split view'}
               title={splitMode ? 'Return to single chat view' : 'Watch up to 4 chats side by side'}
               className={cn(
-                'h-6 rounded-md border px-1.5 text-[10px] font-medium',
+                'h-[26px] rounded-[7px] border px-2 text-[11px] font-medium',
                 splitMode
-                  ? 'border-primary/30 bg-primary/10 text-primary'
+                  ? 'border-primary/30 bg-primary/12 text-primary'
                   : 'border-border-soft text-faint hover:bg-accent hover:text-foreground',
               )}
               onClick={toggleSplitMode}
@@ -3309,21 +3310,21 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
         <div className="relative min-h-0 flex-1">
           <div className="h-full overflow-auto px-3 pt-2.5 pb-4" ref={scrollRef} onScroll={onFeedScroll}>
           {entries.length === 0 && !busy ? (
-            <div className="flex h-full flex-col items-center justify-center gap-1.5 p-6 text-center text-faint">
+            <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-faint">
               <span className={cn(
-                'mb-1.5 grid size-[48px] place-items-center rounded-2xl border text-primary shadow-sm [&_svg]:size-5',
+                'mb-1.5 grid size-[52px] place-items-center rounded-[16px] border text-primary shadow-sm [&_svg]:size-[22px]',
                 workspaceProfile === 'general'
-                  ? 'border-sky-500/30 bg-sky-500/10 text-sky-600 shadow-[0_6px_22px_rgba(14,165,233,0.16),inset_0_1px_0_rgba(255,255,255,0.16)] dark:text-sky-400'
-                  : 'border-primary/30 bg-primary/10 text-primary shadow-[0_6px_22px_rgba(var(--primary-rgb),0.18),inset_0_1px_0_rgba(255,255,255,0.16)]',
+                  ? 'border-sky-500/30 bg-sky-500/12 text-sky-600 shadow-[0_8px_24px_rgba(14,165,233,0.16),inset_0_1px_0_rgba(255,255,255,0.22)] dark:text-sky-400'
+                  : 'border-primary/30 bg-primary/12 text-primary shadow-[0_8px_24px_rgba(var(--primary-rgb),0.18),inset_0_1px_0_rgba(255,255,255,0.22)]',
               )}>
                 {workspaceProfile === 'general' ? <SparkIcon /> : <TerminalIcon />}
               </span>
               <div className="flex items-center gap-2">
-                <h3 className="m-0 text-[14px] font-bold tracking-[-0.015em] text-foreground">
+                <h3 className="m-0 text-[16px] font-semibold tracking-[-0.02em] text-foreground">
                   {workspaceProfile === 'general' ? 'ND Assistant' : onHarnessThread ? 'ND Coding Agent' : activeEngineName}
                 </h3>
                 <span className={cn(
-                  'rounded-full px-2 py-0.5 text-[9px] font-semibold tracking-wide uppercase',
+                  'rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase',
                   workspaceProfile === 'general'
                     ? 'border border-sky-500/25 bg-sky-500/12 text-sky-700 dark:text-sky-400'
                     : 'border border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400',
@@ -3331,78 +3332,78 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
                   {workspaceProfile === 'general' ? 'General' : 'Coding'}
                 </span>
               </div>
-              <p className="m-0 max-w-[340px] text-[11px]/[1.6] text-muted-foreground">
+              <p className="m-0 max-w-[360px] text-[12.5px]/[1.6] text-muted-foreground">
                 {workspaceProfile === 'general'
                   ? 'Create, learn, and explore — write documents, research the web, plan company goals, or design in ND Pencil.'
                   : 'Build, debug, and ship — inspect repository code, run tests, and execute autonomous coding workflows.'}
               </p>
 
               {/* Quick starter chips */}
-              <div className="mt-4 flex max-w-[360px] flex-wrap justify-center gap-1.5">
+              <div className="mt-4 flex max-w-[400px] flex-wrap justify-center gap-2">
                 {workspaceProfile === 'general' ? (
                   <>
                     <button
                       type="button"
-                      className="rounded-full border border-border-soft bg-surface-1 px-3 py-1 text-[11px] text-soft transition-colors hover:border-blue-500/40 hover:bg-blue-500/10 hover:text-foreground"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border-soft bg-surface-1/90 px-3.5 py-1.5 text-[12px] font-medium text-soft shadow-[0_1px_2px_rgba(0,0,0,0.06),var(--glass-rim)] transition-all hover:border-primary/40 hover:bg-primary/10 hover:text-foreground [&_svg]:size-3.5 [&_svg]:text-primary"
                       onClick={() => {
                         setPrompt('Draft an executive summary and action plan for: ')
                         textareaRef.current?.focus()
                       }}
                     >
-                      📝 Draft a memo or summary
+                      <FileIcon /> Draft a memo or summary
                     </button>
                     <button
                       type="button"
-                      className="rounded-full border border-border-soft bg-surface-1 px-3 py-1 text-[11px] text-soft transition-colors hover:border-blue-500/40 hover:bg-blue-500/10 hover:text-foreground"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border-soft bg-surface-1/90 px-3.5 py-1.5 text-[12px] font-medium text-soft shadow-[0_1px_2px_rgba(0,0,0,0.06),var(--glass-rim)] transition-all hover:border-primary/40 hover:bg-primary/10 hover:text-foreground [&_svg]:size-3.5 [&_svg]:text-primary"
                       onClick={() => {
                         setPrompt('Research and summarize current best practices for: ')
                         textareaRef.current?.focus()
                       }}
                     >
-                      🌐 Research on the web
+                      <BrowserIcon /> Research on the web
                     </button>
                     <button
                       type="button"
-                      className="rounded-full border border-border-soft bg-surface-1 px-3 py-1 text-[11px] text-soft transition-colors hover:border-blue-500/40 hover:bg-blue-500/10 hover:text-foreground"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border-soft bg-surface-1/90 px-3.5 py-1.5 text-[12px] font-medium text-soft shadow-[0_1px_2px_rgba(0,0,0,0.06),var(--glass-rim)] transition-all hover:border-primary/40 hover:bg-primary/10 hover:text-foreground [&_svg]:size-3.5 [&_svg]:text-primary"
                       onClick={() => {
                         setPrompt('Break down this goal into actionable project milestones: ')
                         textareaRef.current?.focus()
                       }}
                     >
-                      📋 Plan project milestones
+                      <SparkIcon /> Plan project milestones
                     </button>
                   </>
                 ) : (
                   <>
                     <button
                       type="button"
-                      className="rounded-full border border-border-soft bg-surface-1 px-3 py-1 text-[11px] text-soft transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-foreground"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border-soft bg-surface-1/90 px-3.5 py-1.5 text-[12px] font-medium text-soft shadow-[0_1px_2px_rgba(0,0,0,0.06),var(--glass-rim)] transition-all hover:border-primary/40 hover:bg-primary/10 hover:text-foreground [&_svg]:size-3.5 [&_svg]:text-primary"
                       onClick={() => {
                         setPrompt('Explain the architecture and main components of this repository.')
                         textareaRef.current?.focus()
                       }}
                     >
-                      💻 Explain codebase architecture
+                      <TerminalIcon /> Explain codebase architecture
                     </button>
                     <button
                       type="button"
-                      className="rounded-full border border-border-soft bg-surface-1 px-3 py-1 text-[11px] text-soft transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-foreground"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border-soft bg-surface-1/90 px-3.5 py-1.5 text-[12px] font-medium text-soft shadow-[0_1px_2px_rgba(0,0,0,0.06),var(--glass-rim)] transition-all hover:border-primary/40 hover:bg-primary/10 hover:text-foreground [&_svg]:size-3.5 [&_svg]:text-primary"
                       onClick={() => {
                         setPrompt('Run the automated test suite and report any failing tests.')
                         textareaRef.current?.focus()
                       }}
                     >
-                      🧪 Run tests & verify health
+                      <SparkIcon /> Run tests & verify health
                     </button>
                     <button
                       type="button"
-                      className="rounded-full border border-border-soft bg-surface-1 px-3 py-1 text-[11px] text-soft transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-foreground"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border-soft bg-surface-1/90 px-3.5 py-1.5 text-[12px] font-medium text-soft shadow-[0_1px_2px_rgba(0,0,0,0.06),var(--glass-rim)] transition-all hover:border-primary/40 hover:bg-primary/10 hover:text-foreground [&_svg]:size-3.5 [&_svg]:text-primary"
                       onClick={() => {
                         setPrompt('Find and debug any recent errors or regressions in: ')
                         textareaRef.current?.focus()
                       }}
                     >
-                      🔍 Find & debug issues
+                      <SearchIcon /> Find & debug issues
                     </button>
                   </>
                 )}
@@ -3487,7 +3488,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
         {activeProjectId && activeProjectId !== PERSONAL_PROJECT_ID ? <ProjectServerControl key={activeProjectId} projectId={activeProjectId} /> : null}
 
         <div
-          className="mx-3 my-2 flex flex-col rounded-2xl border border-border-strong/80 bg-composer/95 px-3 py-2.5 shadow-[0_8px_28px_-6px_rgba(0,0,0,0.20),inset_0_1px_0_rgba(255,255,255,0.07)] backdrop-blur-xl transition-[border-color,box-shadow] focus-within:border-ring/65 focus-within:ring-[3px] focus-within:ring-ring/15"
+          className="mx-3 my-2 flex flex-col rounded-[18px] border border-border-strong/75 bg-composer/92 px-3.5 py-3 shadow-[0_10px_32px_-8px_rgba(0,0,0,0.24),var(--glass-rim)] backdrop-blur-2xl transition-[border-color,box-shadow] focus-within:border-ring/65 focus-within:ring-[3px] focus-within:ring-ring/20"
           ref={menuRef}
           onDragOver={(event) => {
             if (Array.from(event.dataTransfer.types).includes('Files')) {
@@ -3584,7 +3585,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
           ) : null}
           <div className="relative">
             {mentionTrigger ? (
-              <div className="absolute inset-x-0 bottom-full z-[110] mb-1.5 max-h-[300px] overflow-y-auto rounded-[10px] border border-border-strong bg-surface-1 p-[5px] shadow-[0_10px_30px_rgba(0,0,0,0.4)]">
+              <div className="absolute inset-x-0 bottom-full z-[110] mb-2 max-h-[300px] overflow-y-auto rounded-[12px] border border-border-strong/80 bg-popover/92 p-1.5 shadow-2xl backdrop-blur-2xl">
                 {mentionItems.length === 0 ? (
                   <div className="px-2.5 py-2 text-xs text-faint">
                     {mentionTrigger.kind === 'skill'
@@ -3801,25 +3802,25 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
                   : 'Ask the agent to build, debug, or edit code — @ files, / skills'
               }
               rows={1}
-              className="max-h-[180px] w-full resize-none overflow-y-auto bg-transparent text-xs/[1.5] text-foreground outline-none placeholder:text-faint"
+              className="max-h-[180px] w-full resize-none overflow-y-auto bg-transparent text-[13px]/[1.55] text-foreground outline-none placeholder:text-faint"
             />
           </div>
 
-          <div className="mt-[5px] flex items-center justify-between gap-1 border-t border-border pt-[5px]">
+          <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-border-soft pt-1.5">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-1">
-              <button type="button" className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-[3px] text-[10px] text-soft hover:bg-accent [&_svg]:size-3"
+              <button type="button" className="flex shrink-0 items-center gap-1 rounded-[7px] px-1.5 py-1 text-[11px] text-soft transition-colors hover:bg-accent [&_svg]:size-3.5"
                 title="Attach files to this message (images and text/code/binary files up to 20 items)."
                 aria-label="Attach files"
                 onClick={() => fileInputRef.current?.click()}>
                 <PlusIcon />
               </button>
-              <button type="button" className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-[3px] text-[10px] text-soft hover:bg-accent [&_svg]:size-3"
+              <button type="button" className="flex shrink-0 items-center gap-1 rounded-[7px] px-1.5 py-1 text-[11px] text-soft transition-colors hover:bg-accent [&_svg]:size-3.5"
                 title="Attach a folder. Workspace engines read the staged files; web chats inline text/code files."
                 aria-label="Attach a folder"
                 onClick={() => folderInputRef.current?.click()}>
                 <FolderIcon />
               </button>
-              <button type="button" className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-[3px] text-[10px] text-soft hover:bg-accent [&_svg]:size-3"
+              <button type="button" className="flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 text-[11px] font-medium text-soft transition-colors hover:bg-accent [&_svg]:size-3.5"
                 title="Browse this session's available skills. Skills use a leading /name; select one, then describe the task. Browser work uses live-browser when present in the catalog."
                 onClick={() => {
                   const next = openSkillPicker(prompt)
@@ -3831,7 +3832,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               {onHarnessThread || activeEngineId === ANTIGRAVITY_ENGINE_ID || activeEngineId === ND_NATIVE_ENGINE_ID ? (
                 <div className="relative">
                   <button
-                    className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-[3px] text-[10px] font-medium text-amber-700 transition-colors hover:bg-amber-500/20 dark:text-[#f59e0b] [&_svg]:size-3"
+                    className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-700 transition-colors hover:bg-amber-500/20 dark:text-[#f59e0b] [&_svg]:size-3"
                     onClick={() => { setPermissionMenuOpen(!permissionMenuOpen); setModelMenuOpen(false); setModelMenuPane('root'); closeMention() }}
                     title={activeEngineId === ND_NATIVE_ENGINE_ID ? 'Permission mode for the next ND Agent turn' : undefined}
                   >
@@ -3840,7 +3841,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
                     <ChevronDownIcon />
                   </button>
                   {permissionMenuOpen ? (
-                    <div className="absolute bottom-full left-0 z-[130] mb-1.5 min-w-40 rounded-[10px] border border-border-strong bg-popover/95 p-1 shadow-2xl backdrop-blur-xl">
+                    <div className="absolute bottom-full left-0 z-[130] mb-1.5 min-w-44 rounded-[12px] border border-border-strong/80 bg-popover/92 p-1.5 shadow-2xl backdrop-blur-2xl">
                       {PERMISSION_MODES.map((mode) => (
                         <MenuItem key={mode.id} active={permissionMode === mode.id} onClick={() => void setSessionPermission(mode.id)}>
                           {mode.label}
@@ -3854,7 +3855,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
                 // Engine threads manage their own permission policy (Codex runs
                 // fail-closed unless an approval card is answered).
                 <span
-                  className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-[3px] text-[10px] font-medium text-amber-700 opacity-90 dark:text-[#f59e0b] [&_svg]:size-3"
+                  className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-700 opacity-90 dark:text-[#f59e0b] [&_svg]:size-3"
                   title={`${activeEngineName} manages its own sandbox and approval policy`}
                 >
                   <ShieldIcon />
@@ -3881,7 +3882,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               {onHarnessThread ? (<>
               <div className="relative">
                 <button
-                  className={cn('flex min-w-0 max-w-[135px] shrink items-center gap-1 rounded-md border border-border-soft bg-secondary px-1.5 py-[3px] text-[10px] text-soft transition-colors hover:border-border-strong hover:bg-accent hover:text-foreground [&_svg]:size-3 [&_svg]:shrink-0', currentSelectionStale && 'text-warning')}
+                  className={cn('flex min-w-0 max-w-[148px] shrink items-center gap-1 rounded-[7px] border border-border-soft bg-secondary px-2 py-1 text-[11px] text-soft transition-colors hover:border-border-strong hover:bg-accent hover:text-foreground [&_svg]:size-3 [&_svg]:shrink-0', currentSelectionStale && 'text-warning')}
                   title={modelSelection.title}
                   onClick={() => {
                     const nextOpen = !modelMenuOpen
@@ -3898,7 +3899,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
 
                 {modelMenuOpen ? (
                   <div
-                    className="absolute bottom-full right-0 z-[130] mb-1.5 w-[286px] overflow-hidden rounded-xl border border-border-strong bg-surface-1 p-1.5 shadow-[0_14px_40px_rgba(0,0,0,0.42)]"
+                    className="absolute bottom-full right-0 z-[130] mb-1.5 w-[296px] overflow-hidden rounded-[12px] border border-border-strong/80 bg-popover/92 p-1.5 shadow-2xl backdrop-blur-2xl"
                     role="menu"
                     aria-label="Model controls"
                   >
@@ -4014,7 +4015,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               </>) : supportsEngineModels ? (
               <div className="relative">
                 <button
-                  className="flex min-w-0 max-w-[135px] shrink items-center gap-1 rounded-md border border-border-soft bg-secondary px-1.5 py-[3px] text-[10px] text-soft transition-colors hover:border-border-strong hover:bg-accent hover:text-foreground [&_svg]:size-3 [&_svg]:shrink-0"
+                  className="flex min-w-0 max-w-[148px] shrink items-center gap-1 rounded-[7px] border border-border-soft bg-secondary px-2 py-1 text-[11px] text-soft transition-colors hover:border-border-strong hover:bg-accent hover:text-foreground [&_svg]:size-3 [&_svg]:shrink-0"
                   title={engineModel ?? `${activeEngineName} keeps its own configured model`}
                   onClick={() => {
                     const nextOpen = !engineModelMenuOpen
@@ -4030,7 +4031,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
 
                 {engineModelMenuOpen ? (
                   <div
-                    className="absolute bottom-full right-0 z-[130] mb-1.5 w-[286px] overflow-hidden rounded-xl border border-border-strong bg-surface-1 p-1.5 shadow-[0_14px_40px_rgba(0,0,0,0.42)]"
+                    className="absolute bottom-full right-0 z-[130] mb-1.5 w-[296px] overflow-hidden rounded-[12px] border border-border-strong/80 bg-popover/92 p-1.5 shadow-2xl backdrop-blur-2xl"
                     role="menu"
                     aria-label={`${activeEngineName} model`}
                   >
@@ -4098,7 +4099,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               {busy ? (
                 <>
                   <button
-                    className="grid size-[25px] shrink-0 place-items-center rounded-[7px] bg-primary text-primary-foreground transition-[filter] enabled:hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35 [&_svg]:size-3.5"
+                    className="grid size-[28px] shrink-0 place-items-center rounded-full bg-primary bg-gradient-to-b from-white/[0.18] to-transparent text-primary-foreground shadow-[0_2px_6px_rgba(var(--primary-rgb),0.35),inset_0_1px_0_rgba(255,255,255,0.28)] transition-[filter,transform] active:scale-95 enabled:hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35 [&_svg]:size-3.5"
                     onClick={() => void stop()}
                     disabled={!activeSessionId}
                     aria-label="Cancel response"
@@ -4107,7 +4108,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
                     <StopIcon />
                   </button>
                   <button
-                    className="grid size-[25px] shrink-0 place-items-center rounded-[7px] border border-border-soft text-soft transition-colors enabled:hover:bg-accent enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35 [&_svg]:size-3.5"
+                    className="grid size-[28px] shrink-0 place-items-center rounded-full border border-border-soft bg-surface-1 text-soft shadow-xs transition-colors active:scale-95 enabled:hover:bg-accent enabled:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35 [&_svg]:size-3.5"
                     disabled={!prompt.trim() && pendingImages.length === 0 && pendingFiles.length === 0}
                     onClick={() => void run()}
                     aria-label="Queue message"
@@ -4120,7 +4121,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
                 </>
               ) : (
                 <button
-                  className="grid size-[25px] shrink-0 place-items-center rounded-[7px] bg-primary text-primary-foreground transition-[filter] enabled:hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35 [&_svg]:size-3.5"
+                  className="grid size-[28px] shrink-0 place-items-center rounded-full bg-primary bg-gradient-to-b from-white/[0.18] to-transparent text-primary-foreground shadow-[0_2px_6px_rgba(var(--primary-rgb),0.35),inset_0_1px_0_rgba(255,255,255,0.28)] transition-[filter,transform] active:scale-95 enabled:hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35 [&_svg]:size-3.5"
                   disabled={!prompt.trim() && pendingImages.length === 0 && pendingFiles.length === 0}
                   onClick={() => void run()}
                   title="Send"
@@ -4132,7 +4133,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1.5">
+        <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
           <div className="flex shrink-0 items-center gap-1.5">
             <EnginePicker
               value={activeEngineId}
@@ -4140,7 +4141,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               onValueChange={selectHeaderEngine}
               side="top"
               align="start"
-              triggerClassName="h-6 w-[122px] px-2 text-[9px]"
+              triggerClassName="h-[26px] w-[132px] rounded-[7px] px-2 text-[11px]"
               title="Coding engine — selecting another engine starts a new chat"
             />
             <button
@@ -4148,9 +4149,9 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               aria-pressed={terminalOpen}
               disabled={!activeSessionId}
               className={cn(
-                'flex h-6 items-center gap-1 rounded-md border px-1.5 font-mono text-[9px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                'flex h-[26px] items-center gap-1 rounded-[7px] border px-2 font-mono text-[10.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
                 terminalOpen
-                  ? 'border-primary/25 bg-primary/[0.08] text-primary'
+                  ? 'border-primary/30 bg-primary/[0.10] text-primary'
                   : 'border-border-soft text-faint hover:bg-accent hover:text-foreground',
               )}
               title="Toggle this chat's isolated terminal (Ctrl/Cmd + Backtick)"
@@ -4163,25 +4164,25 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               aria-pressed={logsOpen}
               disabled={!activeSessionId}
               className={cn(
-                'flex h-6 items-center gap-1 rounded-md border px-1.5 font-mono text-[9px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                'flex h-[26px] items-center gap-1 rounded-[7px] border px-2 font-mono text-[10.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
                 logsOpen
-                  ? 'border-primary/25 bg-primary/[0.08] text-primary font-semibold'
+                  ? 'border-primary/30 bg-primary/[0.10] text-primary font-semibold'
                   : 'border-border-soft text-faint hover:bg-accent hover:text-foreground',
               )}
               title="Toggle chat process logs drawer"
               aria-label="Toggle process logs"
               onClick={() => setLogsOpen((open) => !open)}
             >
-              <LogsIcon className="size-2.5" />
+              <LogsIcon className="size-3" />
               <span>Logs</span>
               {activeSessionLogs.length > 0 ? (
-                <span className="rounded-full bg-surface-2 px-1 text-[8px] font-mono text-faint">
+                <span className="rounded-full bg-surface-2 px-1.5 text-[10px] font-mono text-faint">
                   {activeSessionLogs.length}
                 </span>
               ) : null}
             </button>
           </div>
-          <span className="min-w-0 truncate text-right text-[8px] text-fainter" title="Browser actions run in the pane you can see.">Browser actions run in the pane you can see.</span>
+          <span className="min-w-0 truncate text-right text-[10.5px] text-fainter" title="Browser actions run in the pane you can see.">Browser actions run in the pane you can see.</span>
         </div>
         </>
         )}
@@ -4329,21 +4330,15 @@ function SessionCard({
   return (
     <div
       className={cn(
-        'group relative rounded-xl border text-[11px] transition-colors',
+        'group relative rounded-[10px] border text-[12px] transition-colors',
         active
-          ? 'border-border-strong bg-secondary text-foreground shadow-sm'
-          : 'border-transparent bg-transparent text-soft hover:bg-accent/80 hover:text-foreground',
+          ? 'border-primary/20 bg-primary/[0.10] text-strong shadow-[0_1px_2px_rgba(0,0,0,0.06),var(--glass-rim)] dark:border-primary/25 dark:bg-primary/[0.13]'
+          : 'border-transparent bg-transparent text-soft hover:bg-accent/70 hover:text-foreground',
       )}
     >
-      {active ? (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute -inset-y-px -left-px w-3 rounded-l-xl border-l-[3px] border-primary"
-        />
-      ) : null}
       <button
         type="button"
-        className="flex w-full min-w-0 items-center gap-2.5 px-2 py-1.5 text-left"
+        className="flex w-full min-w-0 items-center gap-2.5 px-2.5 py-2 text-left"
         {...(tooltip ? { title: tooltip } : {})}
         onClick={onClick}
       >
@@ -4353,22 +4348,22 @@ function SessionCard({
           seed={avatarSeed}
           size={avatarSize}
           status={avatarStatus}
-          ringClassName={active ? 'ring-secondary' : 'ring-sidebar'}
+          ringClassName={active ? 'ring-surface-1' : 'ring-sidebar'}
         />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span
             ref={titleRef}
             className={cn(
-              'min-w-0 text-[12px] font-medium leading-[1.3]',
-              active ? 'text-foreground' : 'text-soft group-hover:text-foreground',
+              'min-w-0 text-[12.5px] font-medium leading-[1.35]',
+              active ? 'text-strong' : 'text-soft group-hover:text-foreground',
               titleExpanded ? 'whitespace-pre-wrap break-words' : 'truncate',
             )}
           >
             {title}
           </span>
-          <span className="flex w-full min-w-0 items-center gap-1.5 text-[10px] leading-[1.25] text-faint">
+          <span className="flex w-full min-w-0 items-center gap-1.5 text-[11px] leading-[1.25] text-faint">
             {engineChip ? (
-              <span className="min-w-0 truncate rounded border border-border-soft bg-surface-1/80 px-1 py-px text-[9px] font-medium text-soft">
+              <span className="min-w-0 truncate rounded-[5px] border border-border-soft bg-surface-1/80 px-1.5 py-px text-[10px] font-medium text-soft">
                 {engineChip}
               </span>
             ) : subtitle ? (
@@ -4377,7 +4372,7 @@ function SessionCard({
               </span>
             ) : null}
             {time ? (
-              <span className="ml-auto shrink-0 text-[9px] text-fainter transition-opacity group-hover:opacity-0">
+              <span className="ml-auto shrink-0 text-[10.5px] text-fainter transition-opacity group-hover:opacity-0">
                 {time}
               </span>
             ) : null}
@@ -4573,10 +4568,10 @@ function ThreadEntryView({ entry, isLastAssistant, retryPrompt, onAnswerApproval
         <div className="group mb-4 flex justify-end">
           <div className="flex max-w-[85%] items-end gap-1.5">
             {entry.text.trim() ? <CopyMessageButton text={entry.text} /> : null}
-            <article className="rounded-2xl rounded-br-sm bg-info/[0.13] px-3.5 py-2.5">
+            <article className="rounded-[18px] rounded-br-[6px] border border-primary/20 bg-primary/[0.13] px-3.5 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
               {entry.images && entry.images.length > 0 ? <UserMessageImages images={entry.images} /> : null}
               {entry.text.trim() ? (
-                <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-[12.5px]/[1.65] text-foreground"><SkillMessage text={entry.text} skill={entry.skillMention} {...(onOpenLink ? { onOpenLink } : {})} /></div>
+                <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px]/[1.6] text-foreground"><SkillMessage text={entry.text} skill={entry.skillMention} {...(onOpenLink ? { onOpenLink } : {})} /></div>
               ) : null}
             </article>
           </div>
@@ -4627,14 +4622,14 @@ function ThreadEntryView({ entry, isLastAssistant, retryPrompt, onAnswerApproval
       return (
         <article
           className={cn(
-            'mb-3 ml-[30px] rounded-lg border px-3 py-2.5',
+            'mb-3 ml-[30px] rounded-[12px] border px-3.5 py-2.5',
             entry.tone === 'error'
               ? 'border-destructive/30 bg-destructive/[0.08] text-destructive'
-              : 'border-warning/20 bg-warning/[0.07]',
+              : 'border-warning/25 bg-warning/[0.08]',
           )}
         >
-          <div className="mb-1 text-[9px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/70">Runtime</div>
-          <div className={cn('whitespace-pre-wrap [overflow-wrap:anywhere] text-[11px]/[1.55]', entry.tone === 'error' ? 'text-destructive' : 'text-soft')}>{entry.text}</div>
+          <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted-foreground/75">Runtime</div>
+          <div className={cn('whitespace-pre-wrap [overflow-wrap:anywhere] text-[12px]/[1.55]', entry.tone === 'error' ? 'text-destructive' : 'text-soft')}>{entry.text}</div>
           {entry.switchAccount ? (
             <div className="mt-1.5 text-[10px]/[1.45] text-muted-foreground/80">
               Quota is native to your Antigravity account: wait for the reset, switch model, or click <span className="font-medium">Switch account</span> to run <code className="font-mono">agy</code> in a terminal and use <code className="font-mono">/logout</code> to sign in as another Google user.
@@ -4692,15 +4687,15 @@ function ThreadEntryView({ entry, isLastAssistant, retryPrompt, onAnswerApproval
       return <ToolCardView entry={entry} />
     case 'todo':
       return (
-        <article className="mb-3 ml-[30px] rounded-lg border border-border-soft bg-surface-1 px-2.5 py-2">
+        <article className="mb-3 ml-[30px] rounded-[12px] border border-border-soft bg-surface-1 px-3 py-2.5">
           {entry.items.map((item: TodoItem, index) => (
             <div
-              className={cn('flex items-center gap-[7px] py-[3px] text-[10px]', item.status === 'completed' ? 'text-faint line-through' : 'text-soft')}
+              className={cn('flex items-center gap-[7px] py-[3px] text-[11.5px]', item.status === 'completed' ? 'text-faint line-through' : 'text-soft')}
               key={`${item.content}-${index}`}
             >
               <span
                 className={cn(
-                  'grid size-[13px] shrink-0 place-items-center rounded border text-[9px]',
+                  'grid size-[14px] shrink-0 place-items-center rounded border text-[9.5px]',
                   item.status === 'completed' ? 'border-primary/40 text-primary' : item.status === 'in_progress' ? 'border-info text-info' : 'border-border-strong',
                 )}
               >
@@ -4713,26 +4708,26 @@ function ThreadEntryView({ entry, isLastAssistant, retryPrompt, onAnswerApproval
       )
     case 'approval':
       return (
-        <article className="mb-3 ml-[30px] rounded-lg border border-warning/25 bg-warning/[0.07] px-3 py-2.5">
-          <div className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold text-foreground [&_svg]:size-[13px] [&_svg]:text-warning">
+        <article className="mb-3 ml-[30px] rounded-[12px] border border-warning/25 bg-warning/[0.07] px-3.5 py-3">
+          <div className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold text-foreground [&_svg]:size-3.5 [&_svg]:text-warning">
             <ShieldIcon /> Approval required
           </div>
           <div className="mb-2.5 flex flex-col gap-1">
-            <span className="font-mono text-[9px] text-soft">{entry.toolName}</span>
-            {entry.reason ? <span className="text-[10px]/[1.45] text-muted-foreground">{entry.reason}</span> : null}
+            <span className="font-mono text-[11px] text-soft">{entry.toolName}</span>
+            {entry.reason ? <span className="text-[11.5px]/[1.45] text-muted-foreground">{entry.reason}</span> : null}
           </div>
           {entry.resolved ? (
-            <div className="text-[9px] text-muted-foreground">{entry.resolved === 'allowed-once' ? '✓ Allowed once' : '✗ Rejected'}</div>
+            <div className="text-[11px] text-muted-foreground">{entry.resolved === 'allowed-once' ? '✓ Allowed once' : '✗ Rejected'}</div>
           ) : (
             <div className="flex gap-2">
               <button
-                className="cursor-pointer rounded-md border border-primary/30 bg-primary/10 px-3 py-1.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/[0.18]"
+                className="cursor-pointer rounded-[8px] border border-primary/30 bg-primary/12 px-3 py-1.5 text-[11.5px] font-medium text-primary transition-colors hover:bg-primary/[0.20]"
                 onClick={() => onAnswerApproval?.(entry, 'allowed-once')}
               >
                 Allow once
               </button>
               <button
-                className="cursor-pointer rounded-md border border-border-strong bg-transparent px-3 py-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                className="cursor-pointer rounded-[8px] border border-border-strong bg-transparent px-3 py-1.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 onClick={() => onAnswerApproval?.(entry, 'rejected')}
               >
                 Reject
@@ -4842,18 +4837,18 @@ function ReasoningCard({ text, streaming = false, className }: { text: string; s
   return (
     <div className={cn('mb-2', className)}>
       <button
-        className="flex max-w-full items-center gap-1.5 rounded-md py-[3px] pl-[5px] pr-2 text-left text-[11px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-[11px]"
+        className="flex max-w-full items-center gap-1.5 rounded-[7px] py-1 pl-1.5 pr-2 text-left text-[11.5px] text-faint transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-3"
         aria-expanded={open}
         onClick={() => { userToggled.current = true; setOpen((value) => !value) }}
       >
-        <BrainIcon className="shrink-0 text-primary/50" />
+        <BrainIcon className="shrink-0 text-primary/60" />
         <span className="shrink-0 font-medium">{streaming ? 'Thinking' : 'Reasoning'}</span>
         {streaming ? <span className="inline-block animate-pulse-dot">…</span> : null}
-        <span className="min-w-0 max-w-[320px] truncate text-[9.5px] text-fainter">{preview}</span>
-        <ChevronDownIcon className={cn('ml-0.5 shrink-0 transition-transform [&]:size-[10px]', open && 'rotate-180')} />
+        <span className="min-w-0 max-w-[320px] truncate text-[11px] text-fainter">{preview}</span>
+        <ChevronDownIcon className={cn('ml-0.5 shrink-0 transition-transform [&]:size-[11px]', open && 'rotate-180')} />
       </button>
       {open ? (
-        <div className="mt-1 max-h-[280px] overflow-y-auto rounded-lg border border-border-soft bg-surface-1 px-2.5 py-2">
+        <div className="mt-1 max-h-[280px] overflow-y-auto rounded-[12px] border border-border-soft bg-surface-1 px-3 py-2">
           <MarkdownLite text={text.trim() || 'Thinking…'} className="[&_div]:text-soft" />
         </div>
       ) : null}
@@ -4896,7 +4891,7 @@ function ToolGroupView({ group, onOpenFile }: {
       {/* Summary pill — icon + friendly verb label + expand/collapse */}
       <button
         className={cn(
-          'flex items-center gap-1.5 rounded-md py-[3px] pl-[5px] pr-2 text-[11px] transition-colors hover:bg-accent [&_svg]:size-[11px]',
+          'flex items-center gap-1.5 rounded-[7px] py-1 pl-1.5 pr-2 text-[11.5px] transition-colors hover:bg-accent [&_svg]:size-3',
           hasError ? 'text-destructive' : hasRunning ? 'text-info' : 'text-faint hover:text-foreground',
         )}
         onClick={() => setOpen((v) => !v)}
@@ -4906,12 +4901,12 @@ function ToolGroupView({ group, onOpenFile }: {
           {group.label}
           {hasRunning ? <span className="ml-1 inline-block animate-pulse-dot">…</span> : null}
         </span>
-        <ChevronDownIcon className={cn('ml-0.5 transition-transform [&]:size-[10px]', open && 'rotate-180')} />
+        <ChevronDownIcon className={cn('ml-0.5 transition-transform [&]:size-[11px]', open && 'rotate-180')} />
       </button>
 
       {/* Expanded rows inside a soft bordered box, like a mini terminal log */}
       {open ? (
-        <div className="mt-1 flex flex-col gap-px rounded-lg border border-border-soft bg-surface-1 px-1 py-1">
+        <div className="mt-1 flex flex-col gap-px rounded-[12px] border border-border-soft bg-surface-1 px-1.5 py-1.5">
           {group.tools.map((tool) => {
             const path = toolPath(tool.args)
             const preview = toolPreview(tool)
