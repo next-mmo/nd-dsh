@@ -3,11 +3,18 @@ import { spawnSync } from 'node:child_process'
 /** Fixed inventory commands; Windows rows omit command lines to keep secrets out of logs. */
 export function readProcessRows() {
   if (process.platform === 'win32') {
-    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      'Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,Name,CreationDate | ConvertTo-Json -Compress'],
-    { encoding: 'utf8', windowsHide: true, timeout: 10_000, maxBuffer: 8 * 1024 * 1024 })
-    if (result.status !== 0) throw new Error('Cannot verify Windows test process cleanup: process inventory failed')
-    const parsed = JSON.parse(result.stdout || '[]')
+    let lastResult
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      lastResult = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        'Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId,Name,CreationDate | ConvertTo-Json -Compress'],
+      { encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 })
+      if (lastResult.status === 0) break
+    }
+    if (lastResult.status !== 0) {
+      const detail = lastResult.error?.message || lastResult.stderr?.trim() || `status=${String(lastResult.status)} signal=${String(lastResult.signal)}`
+      throw new Error(`Cannot verify Windows test process cleanup: process inventory failed (${detail})`)
+    }
+    const parsed = JSON.parse(lastResult.stdout || '[]')
     return (Array.isArray(parsed) ? parsed : [parsed]).map((row) => ({
       pid: Number(row.ProcessId), ppid: Number(row.ParentProcessId),
       command: `${row.Name} (started ${row.CreationDate})`,

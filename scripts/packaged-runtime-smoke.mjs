@@ -56,14 +56,21 @@ let stdout = ''
 let stderr = ''
 const owned = new Map()
 let inventoryError
+let observing = true
+let inventoryTimer
 function observeOwnedProcesses() {
   try {
     const rows = readProcessRows()
     for (const row of processDescendants(child.pid, rows)) owned.set(`${row.pid}:${row.command}`, row)
+    inventoryError = undefined
   } catch (error) { inventoryError = error }
 }
-observeOwnedProcesses()
-const inventoryTimer = setInterval(observeOwnedProcesses, 2_000)
+function scheduleInventoryObservation() {
+  if (!observing) return
+  observeOwnedProcesses()
+  if (observing) inventoryTimer = setTimeout(scheduleInventoryObservation, 2_000)
+}
+scheduleInventoryObservation()
 let result
 child.stdout?.setEncoding('utf8')
 child.stderr?.setEncoding('utf8')
@@ -72,6 +79,8 @@ child.stderr?.on('data', (chunk) => { stderr += chunk })
 try {
   const exitCode = await new Promise((resolvePromise, reject) => {
     const timer = setTimeout(() => {
+      observing = false
+      clearTimeout(inventoryTimer)
       observeOwnedProcesses()
       try { child.kill() } catch {}
       try {
@@ -81,10 +90,9 @@ try {
       } catch (error) { inventoryError = error }
       reject(new Error(`Packaged runtime smoke timed out after ${timeoutMs / 1000} seconds (including portable extraction).`))
     }, timeoutMs)
-    child.once('error', (error) => { clearTimeout(timer); reject(error) })
-    child.once('exit', (code) => { clearTimeout(timer); resolvePromise(code) })
+    child.once('error', (error) => { observing = false; clearTimeout(inventoryTimer); clearTimeout(timer); reject(error) })
+    child.once('exit', (code) => { observing = false; clearTimeout(inventoryTimer); clearTimeout(timer); resolvePromise(code) })
   })
-  clearInterval(inventoryTimer)
   if (inventoryError) throw inventoryError
   if (exitCode !== 0) throw new Error('Packaged application exited with code ' + String(exitCode))
   const cleanupDeadline = Date.now() + 10_000
