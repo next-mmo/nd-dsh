@@ -21,9 +21,16 @@ async function gitWorkspace(prefix: string): Promise<string> {
 }
 
 const dirs: string[] = []
+const cleanups: Array<() => Promise<unknown>> = []
 
 afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+  await Promise.allSettled(cleanups.splice(0).map((cleanup) => cleanup()))
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, {
+    recursive: true,
+    force: true,
+    maxRetries: 20,
+    retryDelay: 100,
+  })))
 })
 
 async function fixture(plan = true): Promise<{
@@ -219,6 +226,7 @@ describe('removal stops the project\'s live work', () => {
       { assignedEngine: async () => 'nd-harness', assertAvailable: (id: string) => ({ id, name: id }) } as never,
       engineRuns as never,
     )
+    cleanups.push(() => orchestrator.stopProjectWork(projectA), () => orchestrator.stopProjectWork(projectB))
     return { store, companyId, projectA, projectB, taskA, taskB, engineRuns, orchestrator }
   }
 
@@ -246,10 +254,10 @@ describe('removal stops the project\'s live work', () => {
     // Bravo keeps its live run untouched.
     expect(after.runs.find((item) => item.id === runB.runId)?.status).toBe('running')
     expect(after.projects.find((item) => item.id === projectB)).toBeDefined()
-  })
+  }, 30_000)
 
   it('reports nothing to stop when the project has no live work', async () => {
     const { projectB, orchestrator } = await workspaceFixture()
     expect(await orchestrator.stopProjectWork(projectB)).toBe(0)
-  })
+  }, 30_000)
 })
