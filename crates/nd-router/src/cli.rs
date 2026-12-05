@@ -1,10 +1,5 @@
 //! CLI execution lanes.
 //!
-//! Antigravity: the user's installed agy CLI owns the Google sign-in and its
-//! tokens (OS keychain); ND never handles them. A request becomes one
-//! `agy --print --output-format json` invocation, with `AGY_ACCOUNT`
-//! selecting the signed-in account when the routed entry carries one.
-//!
 //! Qoder: the installed qoder CLI owns its sign-in (or receives a personal
 //! access token from the ND vault). A request becomes one `qoder --print`
 //! invocation with tools disabled, so the CLI answers instead of acting on
@@ -15,9 +10,6 @@ use crate::types::{AccountRecord, RouterError};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::process::Command;
-
-pub const AGY_PRINT_TIMEOUT_SECS: u64 = 120;
-const MAX_PROMPT_CHARS: usize = 400_000;
 
 pub const QODER_PRINT_TIMEOUT_SECS: u64 = 120;
 // The prompt travels as a command-line argument and Windows caps a process
@@ -46,11 +38,6 @@ pub fn completion_from_text(prompt: &str, text: &str) -> CliCompletion {
     }
 }
 
-pub fn agy_binary() -> String {
-    // Test override; production uses whatever `agy` resolves to on PATH.
-    std::env::var("ND_AGY_BIN").unwrap_or_else(|_| "agy".to_owned())
-}
-
 pub fn qoder_binary() -> String {
     // Test override; production uses whatever `qoder` resolves to on PATH.
     std::env::var("ND_QODER_BIN").unwrap_or_else(|_| "qoder".to_owned())
@@ -58,7 +45,6 @@ pub fn qoder_binary() -> String {
 
 pub fn cli_binary_for_kind(kind: &str) -> String {
     match kind {
-        catalog::KIND_ANTIGRAVITY => agy_binary(),
         catalog::KIND_QODER => qoder_binary(),
         catalog::KIND_GEMINI_CLI => {
             std::env::var("ND_DSH_GEMINI_BINARY").unwrap_or_else(|_| "gemini".to_owned())
@@ -321,130 +307,6 @@ fn stringify_content(content: &Value) -> String {
         Value::Null => String::new(),
         other => other.to_string(),
     }
-}
-
-pub async fn run_antigravity(
-    model: &str,
-    prompt: &str,
-    account: Option<&AccountRecord>,
-) -> Result<CliCompletion, RouterError> {
-    let prompt = prompt.trim();
-    if prompt.is_empty() {
-        return Err(RouterError::bad_request(
-            "the antigravity lane needs a non-empty prompt",
-        ));
-    }
-    if prompt.chars().count() > MAX_PROMPT_CHARS {
-        return Err(RouterError::bad_request(
-            "prompt exceeds the antigravity lane budget",
-        ));
-    }
-    let mut command = Command::new(agy_binary());
-    command.arg(format!("--print={prompt}"));
-    let model = model.trim();
-    if !model.is_empty() && model != "default" {
-        command.arg(format!("--model={model}"));
-    }
-    command.arg("--output-format=json");
-    command.arg(format!("--print-timeout={AGY_PRINT_TIMEOUT_SECS}s"));
-    if let Some(account) = account {
-        if let Some(selector) = account
-            .selector
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            command.env("AGY_ACCOUNT", selector);
-        }
-        // Application Default Credentials sign-in: the account record points at
-        // an authorized_user credentials file; the CLI reads and refreshes it.
-        if let Some(adc) = account
-            .env_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            command.env("AGY_ADC_AUTH", adc);
-        }
-    }
-    command.stdin(std::process::Stdio::null());
-    command.stdout(std::process::Stdio::piped());
-    command.stderr(std::process::Stdio::piped());
-    command.kill_on_drop(true);
-
-    let output = tokio::time::timeout(
-        Duration::from_secs(AGY_PRINT_TIMEOUT_SECS + 15),
-        command.output(),
-    )
-    .await
-    .map_err(|_| RouterError::bad_gateway("agy CLI did not finish in time"))?
-    .map_err(|error| RouterError::bad_gateway(format!("agy CLI could not be started: {error}")))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if !output.status.success() {
-        let detail = if stdout.trim().is_empty() {
-            stderr.trim()
-        } else {
-            stdout.trim()
-        };
-        return Err(RouterError::bad_gateway(format!(
-            "agy CLI failed: {}",
-            catalog::truncate(detail, 300)
-        )));
-    }
-    let parsed = parse_output(&stdout)
-        .ok_or_else(|| RouterError::bad_gateway("agy CLI returned no parseable result"))?;
-    let status = parsed.get("status").and_then(Value::as_str).unwrap_or("");
-    if !status.eq_ignore_ascii_case("success") {
-        return Err(RouterError::bad_gateway(format!(
-            "agy CLI reported status {status}"
-        )));
-    }
-    let text = parsed
-        .get("response")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    if text.trim().is_empty() {
-        return Err(RouterError::bad_gateway(
-            "agy CLI returned an empty response",
-        ));
-    }
-    let usage = parsed.get("usage").cloned().unwrap_or(Value::Null);
-    Ok(CliCompletion {
-        text,
-        prompt_tokens: usage
-            .get("input_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-        completion_tokens: usage
-            .get("output_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-        total_tokens: usage
-            .get("total_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-    })
-}
-
-/// agy prints progress text on some paths; scan lines bottom-up for the last
-/// JSON object and require the shape we expect.
-fn parse_output(stdout: &str) -> Option<Value> {
-    for line in stdout.lines().rev() {
-        let trimmed = line.trim();
-        if !trimmed.starts_with('{') {
-            continue;
-        }
-        if let Ok(value) = serde_json::from_str::<Value>(trimmed)
-            && value.get("status").is_some()
-            && value.get("response").is_some()
-        {
-            return Some(value);
-        }
-    }
-    None
 }
 
 pub async fn run_qoder(

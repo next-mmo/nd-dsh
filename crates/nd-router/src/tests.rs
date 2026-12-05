@@ -3,8 +3,8 @@
 use crate::RouterServer;
 use crate::state::{RouterOptions, RouterState};
 use crate::types::{
-    ComboEntry, CreateAgyApprovalInput, CreateLiveTicketInput, LiveToolSpec, SaveAccountInput,
-    SaveComboInput, SaveProviderInput, SetAgyEnabledInput, SetAgyPolicyInput, WebBridgeConfig,
+    ComboEntry, CreateLiveTicketInput, LiveToolSpec, SaveAccountInput, SaveComboInput,
+    SaveProviderInput, SetAgyEnabledInput, WebBridgeConfig,
 };
 use axum::http::StatusCode;
 use axum::routing::post;
@@ -846,637 +846,71 @@ async fn does_not_fall_back_on_auth_failures() {
     assert_eq!(calls.lock().unwrap().as_slice(), ["auth"]);
 }
 
-/// The ND_AGY_BIN override is process-global, so agy-lane tests serialize on
-/// this lock while it is set.
-static AGY_ENV_LOCK: Mutex<()> = Mutex::new(());
-
-fn antigravity_input(id: &str, models: &[&str]) -> SaveProviderInput {
-    SaveProviderInput {
-        id: Some(id.to_owned()),
-        kind: Some("antigravity".to_owned()),
-        name: Some("Antigravity".to_owned()),
-        base_url: None,
-        models: Some(models.iter().map(|model| (*model).to_owned()).collect()),
-        is_active: Some(true),
-        priority: Some(0),
-        api_key: None,
-        clear_secret: false,
-    }
-}
-
-fn cli_account(provider_id: &str, selector: &str) -> SaveAccountInput {
-    SaveAccountInput {
-        provider_id: provider_id.to_owned(),
-        id: None,
-        label: selector.to_owned(),
-        kind: Some("cli".to_owned()),
-        api_key: None,
-        env_dir: None,
-        selector: Some(selector.to_owned()),
-        is_active: Some(true),
-        priority: Some(0),
-        clear_secret: false,
-    }
-}
-
-fn write_agy_stub(dir: &std::path::Path) -> std::path::PathBuf {
-    let stub = dir.join("agy-stub.cmd");
-    std::fs::write(
-        &stub,
-        "@echo off\r\necho {\"conversation_id\":\"stub\",\"status\":\"SUCCESS\",\"response\":\"acct:%AGY_ACCOUNT%\",\"duration_seconds\":1.5,\"num_turns\":1,\"usage\":{\"input_tokens\":11,\"output_tokens\":3,\"total_tokens\":14}}\r\n",
-    )
-    .expect("write stub");
-    stub
-}
-
-/// A stub whose status string names the failure the classifier should catch.
-fn write_agy_failure_stub(dir: &std::path::Path, status: &str) -> std::path::PathBuf {
-    let stub = dir.join("agy-stub-failure.cmd");
-    std::fs::write(
-        &stub,
-        format!(
-            "@echo off\r\necho {{\"status\":\"{status}\",\"response\":\"\",\"usage\":{{}}}}\r\n"
-        ),
-    )
-    .expect("write stub");
-    stub
-}
-
-fn enable_agy(state: &RouterState) {
-    state
-        .set_agy_policy(SetAgyPolicyInput {
-            enabled: Some(true),
-            manual_approval_required: None,
-            max_concurrent_jobs: None,
-            max_jobs_per_hour: None,
-            max_jobs_per_day: None,
-            max_tokens_per_day: None,
-            approval_ttl_secs: None,
-        })
-        .expect("enable agy");
-}
-
-fn agy_approval(state: &RouterState) -> String {
-    let result = state
-        .create_agy_approval(CreateAgyApprovalInput {
-            category: "coding".to_owned(),
-        })
-        .expect("approval");
-    result["token"].as_str().expect("token").to_owned()
-}
-
 #[tokio::test]
-async fn antigravity_lane_runs_the_cli_with_the_account_selector() {
-    let _env = AGY_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let temp = tempfile::tempdir().expect("tempdir");
-    let stub = write_agy_stub(temp.path());
-    // Test-only override, serialized by AGY_ENV_LOCK.
-    unsafe { std::env::set_var("ND_AGY_BIN", &stub) };
-
-    let state = RouterState::new(temp.path().to_path_buf()).expect("state");
-    state
-        .save_provider(antigravity_input("agy", &["stub-model"]))
-        .expect("provider");
-    state
-        .save_account(cli_account("agy", "account-1"))
-        .expect("account");
-    state
-        .save_combo(combo_input(
-            "free-agy",
-            "priority",
-            vec![combo_entry("agy", "stub-model")],
-        ))
-        .expect("combo");
-    enable_agy(&state);
-    let approval = agy_approval(&state);
-
-    let response = state
-        .chat_with_request(
-            json!({"model": "free-agy", "messages": [{"role": "user", "content": "hi"}]}),
+async fn retired_antigravity_provider_stays_unavailable_after_upgrade() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = RouterState::new(temp.path().to_owned()).unwrap();
+    let mut input = provider_input("legacy", "http://localhost:8000", &["legacy-model"]);
+    input.kind = Some("agy".into());
+    assert!(state.save_provider(input).is_err());
+    let mut store = crate::types::PersistedStore::default();
+    store.schema_version = crate::types::STORE_SCHEMA_VERSION;
+    let mut provider = crate::store::sanitize_provider(
+        &provider_input("legacy", "http://localhost:8000", &["legacy-model"]),
+        None,
+    )
+    .unwrap();
+    store.combos.push(
+        crate::store::sanitize_combo(
+            &combo_input(
+                "legacy-combo",
+                "round-robin",
+                vec![combo_entry("legacy", "legacy-model")],
+            ),
             None,
-            "/v1/chat/completions",
-            None,
-            Some(&approval),
+            std::slice::from_ref(&provider),
         )
-        .await
-        .expect("chat");
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("body");
-    let value: Value = serde_json::from_slice(&bytes).expect("json");
-    assert_eq!(value["model"], "stub-model");
-    assert_eq!(value["choices"][0]["message"]["content"], "acct:account-1");
-    assert_eq!(value["usage"]["prompt_tokens"], 11);
-    assert_eq!(value["usage"]["total_tokens"], 14);
-
-    let usage = state.usage_summary();
-    assert_eq!(usage["ok"], 1);
-    let agy = state.agy_usage_summary();
-    assert_eq!(agy["summary"]["ok"], 1);
-    assert_eq!(agy["summary"]["byCategory"]["coding"], 1);
-
-    unsafe { std::env::remove_var("ND_AGY_BIN") };
-}
-
-#[tokio::test]
-async fn antigravity_lane_streams_sse() {
-    let _env = AGY_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let temp = tempfile::tempdir().expect("tempdir");
-    let stub = write_agy_stub(temp.path());
-    unsafe { std::env::set_var("ND_AGY_BIN", &stub) };
-
-    let state = RouterState::new(temp.path().to_path_buf()).expect("state");
-    state
-        .save_provider(antigravity_input("agy", &["stub-model"]))
-        .expect("provider");
-    state
-        .save_combo(combo_input(
-            "stream-agy",
-            "priority",
-            vec![combo_entry("agy", "stub-model")],
-        ))
-        .expect("combo");
-    enable_agy(&state);
-    let approval = agy_approval(&state);
-
-    let response = state
-        .chat_with_request(
-            json!({"model": "stream-agy", "messages": [{"role": "user", "content": "hi"}], "stream": true}),
-            None,
-            "/v1/chat/completions",
-            None,
-            Some(&approval),
-        )
-        .await
-        .expect("chat");
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response
-            .headers()
-            .get("content-type")
-            .and_then(|value| value.to_str().ok()),
-        Some("text/event-stream")
+        .unwrap(),
     );
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("body");
-    let text = String::from_utf8(bytes.to_vec()).expect("utf8");
-    assert!(text.contains("acct:"));
-    assert!(text.contains("data: [DONE]"));
-
-    unsafe { std::env::remove_var("ND_AGY_BIN") };
-}
-
-#[tokio::test]
-async fn antigravity_test_provider_runs_the_cli() {
-    let _env = AGY_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let temp = tempfile::tempdir().expect("tempdir");
-    let stub = write_agy_stub(temp.path());
-    unsafe { std::env::set_var("ND_AGY_BIN", &stub) };
-
-    let state = RouterState::new(temp.path().to_path_buf()).expect("state");
-    state
-        .save_provider(antigravity_input("agy", &["stub-model"]))
-        .expect("provider");
-    enable_agy(&state);
-    let result = state.test_provider("agy").await.expect("test");
-    assert_eq!(result["ok"], true);
-    assert_eq!(result["statusCode"], 200);
-
-    unsafe { std::env::remove_var("ND_AGY_BIN") };
+    provider.kind = "antigravity".into();
+    store.providers.push(provider);
+    store.agy.policy.enabled = true;
+    store.agy.policy.manual_approval_required = false;
+    crate::store::save(&state.store_path, &store).unwrap();
+    let upgraded = RouterState::new(temp.path().to_owned()).unwrap();
+    assert!(
+        upgraded
+            .set_agy_enabled(SetAgyEnabledInput { enabled: true })
+            .is_err()
+    );
+    assert!(upgraded.resolve(None, Some("legacy/legacy-model")).is_err());
+    for path in ["/v1/chat/completions", "/v1/responses"] {
+        assert!(
+            upgraded
+                .chat_with_request(
+                    json!({"messages":[{"role":"user","content":"fixture"}]}),
+                    Some("legacy-combo"),
+                    path,
+                    None,
+                    Some("legacy-approval")
+                )
+                .await
+                .is_err()
+        );
+    }
+    assert!(upgraded.test_provider("legacy").await.is_err());
+    assert_eq!(upgraded.agy_view()["policy"]["enabled"], false);
+    assert!(
+        upgraded.model_catalog()["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["id"] != "legacy/legacy-model")
+    );
 }
 
 #[test]
-fn agy_failure_classification_separates_quota_auth_and_policy_errors() {
-    use crate::agy_policy::{AgyCategory, AgyFailureClass, classify_agy_failure};
-
-    assert_eq!(
-        classify_agy_failure("Quota exceeded for this week"),
-        AgyFailureClass::Quota
-    );
-    assert_eq!(
-        classify_agy_failure("HTTP 429 too many requests"),
-        AgyFailureClass::Quota
-    );
-    assert_eq!(
-        classify_agy_failure("Authentication failed: signed out"),
-        AgyFailureClass::Auth
-    );
-    assert_eq!(
-        classify_agy_failure("403 Forbidden: terms of service"),
-        AgyFailureClass::Policy
-    );
-    assert_eq!(
-        classify_agy_failure("network is unreachable"),
-        AgyFailureClass::Other
-    );
-
-    assert_eq!(AgyCategory::parse("dev"), Some(AgyCategory::Coding));
-    assert_eq!(
-        AgyCategory::parse("translation"),
-        Some(AgyCategory::Translation)
-    );
-    assert_eq!(AgyCategory::parse("test"), Some(AgyCategory::Test));
-    assert_eq!(AgyCategory::parse("unclassified"), None);
-}
-
-#[tokio::test]
-async fn antigravity_lane_is_disabled_by_default() {
-    let _env = AGY_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let temp = tempfile::tempdir().expect("tempdir");
-    let stub = write_agy_stub(temp.path());
-    unsafe { std::env::set_var("ND_AGY_BIN", &stub) };
-
-    let state = RouterState::new(temp.path().to_path_buf()).expect("state");
-    state
-        .save_provider(antigravity_input("agy", &["stub-model"]))
-        .expect("provider");
-    state
-        .save_combo(combo_input(
-            "agy-only",
-            "priority",
-            vec![combo_entry("agy", "stub-model")],
-        ))
-        .expect("combo");
-
-    let error = state
-        .chat(
-            json!({"model": "agy-only", "messages": [{"role": "user", "content": "hi"}]}),
-            None,
-            "/v1/chat/completions",
-        )
-        .await
-        .expect_err("disabled lane must not run");
-    assert_eq!(error.status, StatusCode::FORBIDDEN);
-    assert!(error.message.contains("disabled"), "{}", error.message);
-
-    let agy = state.agy_usage_summary();
-    assert_eq!(agy["summary"]["failed"], 1);
-    assert_eq!(agy["recent"][0]["blockCode"], "agy_disabled");
-
-    let snapshot = state.snapshot();
-    let agy_provider = snapshot["providers"]
-        .as_array()
-        .and_then(|p| p.iter().find(|item| item["id"] == "agy"))
-        .expect("agy provider in snapshot");
-    assert_eq!(agy_provider["isActive"], false);
-
-    state
-        .set_agy_policy(crate::types::SetAgyPolicyInput {
-            enabled: Some(true),
-            manual_approval_required: None,
-            max_concurrent_jobs: None,
-            max_jobs_per_hour: None,
-            max_jobs_per_day: None,
-            max_tokens_per_day: None,
-            approval_ttl_secs: None,
-        })
-        .expect("set agy policy");
-    let enabled_snapshot = state.snapshot();
-    let agy_enabled = enabled_snapshot["providers"]
-        .as_array()
-        .and_then(|p| p.iter().find(|item| item["id"] == "agy"))
-        .expect("agy provider in snapshot");
-    assert_eq!(agy_enabled["isActive"], true);
-
-    unsafe { std::env::remove_var("ND_AGY_BIN") };
-}
-
-#[tokio::test]
-async fn antigravity_lane_requires_a_manual_approval() {
-    let _env = AGY_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let temp = tempfile::tempdir().expect("tempdir");
-    let stub = write_agy_stub(temp.path());
-    unsafe { std::env::set_var("ND_AGY_BIN", &stub) };
-
-    let state = RouterState::new(temp.path().to_path_buf()).expect("state");
-    state
-        .save_provider(antigravity_input("agy", &["stub-model"]))
-        .expect("provider");
-    state
-        .save_combo(combo_input(
-            "agy-only",
-            "priority",
-            vec![combo_entry("agy", "stub-model")],
-        ))
-        .expect("combo");
-    enable_agy(&state);
-
-    let error = state
-        .chat(
-            json!({"model": "agy-only", "messages": [{"role": "user", "content": "hi"}]}),
-            None,
-            "/v1/chat/completions",
-        )
-        .await
-        .expect_err("unapproved request must not run");
-    assert_eq!(error.status, StatusCode::FORBIDDEN);
-    assert!(error.message.contains("approval"), "{}", error.message);
-
-    let bogus = state
-        .chat_with_request(
-            json!({"model": "agy-only", "messages": [{"role": "user", "content": "hi"}]}),
-            None,
-            "/v1/chat/completions",
-            None,
-            Some("agy_ap_not-a-real-token"),
-        )
-        .await
-        .expect_err("invalid approval must not run");
-    assert_eq!(bogus.status, StatusCode::FORBIDDEN);
-    assert!(
-        bogus.message.contains("invalid or expired"),
-        "{}",
-        bogus.message
-    );
-
-    unsafe { std::env::remove_var("ND_AGY_BIN") };
-}
-
-#[tokio::test]
-async fn antigravity_approval_is_single_use() {
-    let _env = AGY_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let temp = tempfile::tempdir().expect("tempdir");
-    let stub = write_agy_stub(temp.path());
-    unsafe { std::env::set_var("ND_AGY_BIN", &stub) };
-
-    let state = RouterState::new(temp.path().to_path_buf()).expect("state");
-    state
-        .save_provider(antigravity_input("agy", &["stub-model"]))
-        .expect("provider");
-    state
-        .save_combo(combo_input(
-            "agy-only",
-            "priority",
-            vec![combo_entry("agy", "stub-model")],
-        ))
-        .expect("combo");
-    enable_agy(&state);
-    let approval = agy_approval(&state);
-
-    let first = state
-        .chat_with_request(
-            json!({"model": "agy-only", "messages": [{"role": "user", "content": "hi"}]}),
-            None,
-            "/v1/chat/completions",
-            None,
-            Some(&approval),
-        )
-        .await
-        .expect("first use");
-    assert_eq!(first.status(), StatusCode::OK);
-
-    let replay = state
-        .chat_with_request(
-            json!({"model": "agy-only", "messages": [{"role": "user", "content": "hi"}]}),
-            None,
-            "/v1/chat/completions",
-            None,
-            Some(&approval),
-        )
-        .await
-        .expect_err("token must be single-use");
-    assert_eq!(replay.status, StatusCode::FORBIDDEN);
-
-    unsafe { std::env::remove_var("ND_AGY_BIN") };
-}
-
-#[tokio::test]
-async fn antigravity_hourly_limit_stops_jobs() {
-    let _env = AGY_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let temp = tempfile::tempdir().expect("tempdir");
-    let stub = write_agy_stub(temp.path());
-    unsafe { std::env::set_var("ND_AGY_BIN", &stub) };
-
-    let state = RouterState::new(temp.path().to_path_buf()).expect("state");
-    state
-        .save_provider(antigravity_input("agy", &["stub-model"]))
-        .expect("provider");
-    state
-        .save_combo(combo_input(
-            "agy-only",
-            "priority",
-            vec![combo_entry("agy", "stub-model")],
-        ))
-        .expect("combo");
-    state
-        .set_agy_policy(SetAgyPolicyInput {
-            enabled: Some(true),
-            manual_approval_required: None,
-            max_concurrent_jobs: None,
-            max_jobs_per_hour: Some(1),
-            max_jobs_per_day: None,
-            max_tokens_per_day: None,
-            approval_ttl_secs: None,
-        })
-        .expect("policy");
-
-    let first = state
-        .chat_with_request(
-            json!({"model": "agy-only", "messages": [{"role": "user", "content": "hi"}]}),
-            None,
-            "/v1/chat/completions",
-            None,
-            Some(&agy_approval(&state)),
-        )
-        .await
-        .expect("first job");
-    assert_eq!(first.status(), StatusCode::OK);
-
-    let second = state
-        .chat_with_request(
-            json!({"model": "agy-only", "messages": [{"role": "user", "content": "hi"}]}),
-            None,
-            "/v1/chat/completions",
-            None,
-            Some(&agy_approval(&state)),
-        )
-        .await
-        .expect_err("hourly limit");
-    assert_eq!(second.status, StatusCode::FORBIDDEN);
-    assert!(
-        second.message.contains("hourly limit"),
-        "{}",
-        second.message
-    );
-
-    unsafe { std::env::remove_var("ND_AGY_BIN") };
-}
-
-#[tokio::test]
-async fn antigravity_kill_switch_locks_and_rearms_the_lane() {
-    let _env = AGY_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let temp = tempfile::tempdir().expect("tempdir");
-    let stub = write_agy_stub(temp.path());
-    unsafe { std::env::set_var("ND_AGY_BIN", &stub) };
-
-    let state = RouterState::new(temp.path().to_path_buf()).expect("state");
-    state
-        .save_provider(antigravity_input("agy", &["stub-model"]))
-        .expect("provider");
-    state
-        .save_combo(combo_input(
-            "agy-only",
-            "priority",
-            vec![combo_entry("agy", "stub-model")],
-        ))
-        .expect("combo");
-    enable_agy(&state);
-    let approval = agy_approval(&state);
-
-    state
-        .set_agy_enabled(SetAgyEnabledInput { enabled: false })
-        .expect("kill switch");
-    let blocked = state
-        .chat_with_request(
-            json!({"model": "agy-only", "messages": [{"role": "user", "content": "hi"}]}),
-            None,
-            "/v1/chat/completions",
-            None,
-            Some(&approval),
-        )
-        .await
-        .expect_err("kill switch must block");
-    assert_eq!(blocked.status, StatusCode::FORBIDDEN);
-    assert!(blocked.message.contains("locked"), "{}", blocked.message);
-    let view = state.agy_view();
-    assert_eq!(view["locked"], true);
-
-    state
-        .set_agy_enabled(SetAgyEnabledInput { enabled: true })
-        .expect("re-arm");
-    assert_eq!(state.agy_view()["locked"], false);
-    let ok = state
-        .chat_with_request(
-            json!({"model": "agy-only", "messages": [{"role": "user", "content": "hi"}]}),
-            None,
-            "/v1/chat/completions",
-            None,
-            Some(&agy_approval(&state)),
-        )
-        .await
-        .expect("runs after re-arm");
-    assert_eq!(ok.status(), StatusCode::OK);
-
-    unsafe { std::env::remove_var("ND_AGY_BIN") };
-}
-
-#[tokio::test]
-async fn antigravity_quota_error_trips_the_circuit_breaker() {
-    let _env = AGY_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let temp = tempfile::tempdir().expect("tempdir");
-    let stub = write_agy_failure_stub(temp.path(), "QUOTA_EXCEEDED");
-    unsafe { std::env::set_var("ND_AGY_BIN", &stub) };
-
-    let state = RouterState::new(temp.path().to_path_buf()).expect("state");
-    state
-        .save_provider(antigravity_input("agy", &["stub-model"]))
-        .expect("provider");
-    state
-        .save_combo(combo_input(
-            "agy-only",
-            "priority",
-            vec![combo_entry("agy", "stub-model")],
-        ))
-        .expect("combo");
-    enable_agy(&state);
-
-    let failure = state
-        .chat_with_request(
-            json!({"model": "agy-only", "messages": [{"role": "user", "content": "hi"}]}),
-            None,
-            "/v1/chat/completions",
-            None,
-            Some(&agy_approval(&state)),
-        )
-        .await
-        .expect_err("quota status fails the run");
-    assert_eq!(failure.status, StatusCode::BAD_GATEWAY);
-
-    let view = state.agy_view();
-    assert_eq!(view["locked"], true);
-    assert!(
-        view["lockReason"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("quota")
-    );
-
-    // The lock is persisted: a fresh state over the same data dir stays locked.
-    let reloaded = RouterState::new(temp.path().to_path_buf()).expect("reload");
-    assert_eq!(reloaded.agy_view()["locked"], true);
-
-    unsafe { std::env::remove_var("ND_AGY_BIN") };
-}
-
-#[tokio::test]
-async fn antigravity_block_skips_to_the_next_lane() {
-    let _env = AGY_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let temp = tempfile::tempdir().expect("tempdir");
-    let (base_url, calls) = mock_upstream().await;
-    let stub = write_agy_stub(temp.path());
-    unsafe { std::env::set_var("ND_AGY_BIN", &stub) };
-
-    let state = RouterState::new(temp.path().to_path_buf()).expect("state");
-    state
-        .save_provider(antigravity_input("agy", &["stub-model"]))
-        .expect("provider");
-    state
-        .save_provider(provider_input("backup", &base_url, &["ok"]))
-        .expect("backup");
-    state
-        .save_combo(combo_input(
-            "mixed",
-            "priority",
-            vec![
-                combo_entry("agy", "stub-model"),
-                combo_entry("backup", "ok"),
-            ],
-        ))
-        .expect("combo");
-    // agy stays disabled: the combo must route around it without an approval.
-
-    let response = state
-        .chat(
-            json!({"model": "mixed", "messages": [{"role": "user", "content": "hi"}]}),
-            None,
-            "/v1/chat/completions",
-        )
-        .await
-        .expect("chat");
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(calls.lock().unwrap().as_slice(), ["ok"]);
-
-    let agy = state.agy_usage_summary();
-    assert_eq!(agy["summary"]["failed"], 1);
-    assert_eq!(agy["recent"][0]["blockCode"], "agy_disabled");
-
-    unsafe { std::env::remove_var("ND_AGY_BIN") };
-}
-
-#[test]
-fn antigravity_prompt_flattens_messages_with_roles() {
+fn cli_prompt_flattens_messages_with_roles() {
     let prompt = crate::cli::prompt_from_messages(&[
         json!({"role": "system", "content": "Be terse."}),
         json!({"role": "user", "content": "hello"}),
@@ -1492,7 +926,7 @@ fn antigravity_prompt_flattens_messages_with_roles() {
     assert_eq!(single, "just this");
 }
 
-/// ND_QODER_BIN is process-global like ND_AGY_BIN; qoder-lane tests serialize
+/// ND_QODER_BIN is process-global; qoder-lane tests serialize
 /// on this lock while it is set.
 static QODER_ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -1752,11 +1186,7 @@ fn categorizes_and_seeds_free_api_providers() {
         assert_eq!(saved["models"][0], expected_model);
     }
 
-    assert_eq!(catalog::provider_category(catalog::KIND_ANTIGRAVITY), "cli");
-    assert_eq!(
-        catalog::provider_auth_mode(catalog::KIND_ANTIGRAVITY),
-        "cli"
-    );
+    assert!(catalog::normalize_kind("antigravity").is_err());
     assert_eq!(catalog::provider_category(catalog::KIND_CHATGPT_WEB), "web");
     assert_eq!(
         catalog::provider_auth_mode(catalog::KIND_CHATGPT_WEB),

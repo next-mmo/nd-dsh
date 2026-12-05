@@ -31,7 +31,7 @@ describe('provider account background CLI', () => {
       return child
     })
     // Logout exercises the real launch contract without any browser or account request.
-    await new ProviderAccountService(directory).disconnect('codex')
+    await new ProviderAccountService().disconnect('codex')
     const [command, args, options] = spawnMock.mock.calls[0]!
     const preload = join(process.cwd(), 'scripts', 'nd-background-process.cjs')
     expect(options).toMatchObject({ windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })

@@ -3,7 +3,6 @@ import type { BrowserPlatformState, BrowserProfileSummary } from '../../../share
 import {
   isRouterTtsProviderKind,
   isRouterWebProviderKind,
-  type RouterAgyState,
   type RouterPlaygroundEvent,
   type RouterPlaygroundMessage,
   type RouterPlaygroundRoute,
@@ -40,24 +39,14 @@ import {
 
 export function isRouterPlaygroundProviderActive(
   provider: RouterProviderView,
-  agyState?: RouterAgyState | null
 ): boolean {
-  if (!provider.isActive) return false
-  if (
-    provider.kind === 'antigravity' &&
-    agyState &&
-    (!agyState.policy?.enabled || agyState.locked)
-  ) {
-    return false
-  }
-  return true
+  return provider.isActive && provider.kind !== 'antigravity'
 }
 
 interface RouterPlaygroundProps {
   state: RouterState | null
   onError(message: string): void
   embedded?: boolean
-  agyState?: RouterAgyState | null
 }
 
 interface ChatTurn {
@@ -199,26 +188,11 @@ export function detectPlaygroundMention(
   return { query, start, end, prefix: marker as '/' | '@' }
 }
 
-export function RouterPlayground({ state, onError, embedded = false, agyState }: RouterPlaygroundProps) {
-  const [internalAgyState, setInternalAgyState] = useState<RouterAgyState | null>(agyState ?? null)
-
-  useEffect(() => {
-    if (agyState !== undefined) {
-      setInternalAgyState(agyState)
-      return
-    }
-    let alive = true
-    window.ndDshRouter?.agyPolicy?.()
-      .then((policy) => {
-        if (alive && policy) setInternalAgyState(policy)
-      })
-      .catch(() => undefined)
-    return () => { alive = false }
-  }, [agyState])
+export function RouterPlayground({ state, onError, embedded = false }: RouterPlaygroundProps) {
 
   const activeProviders = useMemo(() => {
-    return (state?.providers ?? []).filter((provider) => isRouterPlaygroundProviderActive(provider, internalAgyState))
-  }, [state, internalAgyState])
+    return (state?.providers ?? []).filter((provider) => isRouterPlaygroundProviderActive(provider))
+  }, [state])
 
   const [selectedProvider, setSelectedProvider] = useState('all')
   const [routeValue, setRouteValue] = useState('')

@@ -1,3 +1,5 @@
+> Historical plan. Antigravity OAuth was retired. Current behavior is documented in [Antigravity in ND](antigravity-safety.md).
+
 # ND Token Saver
 
 ## Status

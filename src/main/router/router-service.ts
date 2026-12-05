@@ -73,8 +73,6 @@ export class RouterService {
   private lastWebBridgeDescriptor: WebLaneBridgeDescriptor | undefined
   private initPromise: Promise<void> | undefined
   private readonly playground = new Map<string, AbortController>()
-  /** One-shot approval for the next antigravity-lane request; in-memory only. */
-  private pendingAgyApproval: { token: string; expiresAtMs: number } | undefined
 
   constructor(
     private readonly core: CoreClient,
@@ -270,22 +268,15 @@ export class RouterService {
   }
 
   setAgyPolicy(input: RouterAgyPolicyInput): Promise<RouterAgyState> {
-    // Policy edits never move the pending approval; only token creation does.
     return this.coreRequest<RouterAgyState>('router.setAgyPolicy', input)
   }
 
-  async setAgyEnabled(enabled: boolean): Promise<RouterAgyState> {
-    const state = await this.coreRequest<RouterAgyState>('router.setAgyEnabled', { enabled })
-    if (!enabled) this.pendingAgyApproval = undefined
-    return state
+  setAgyEnabled(enabled: boolean): Promise<RouterAgyState> {
+    return this.coreRequest<RouterAgyState>('router.setAgyEnabled', { enabled })
   }
 
-  async createAgyApproval(category: RouterAgyCategory): Promise<RouterAgyApproval> {
-    const approval = await this.coreRequest<RouterAgyApproval>('router.createAgyApproval', { category })
-    // The next router request that reaches an antigravity entry carries this
-    // token; the Rust guard consumes it once, then it is spent.
-    this.pendingAgyApproval = { token: approval.token, expiresAtMs: approval.expiresAtMs }
-    return approval
+  createAgyApproval(_category: RouterAgyCategory): Promise<RouterAgyApproval> {
+    return Promise.reject(new Error('Use Antigravity in ND Chat.'))
   }
 
   agyUsage(): Promise<RouterAgyUsageSummary> {
@@ -309,15 +300,6 @@ export class RouterService {
       providerId: result.providerId,
       providerName: result.providerName,
     }
-  }
-
-  private agyApprovalHeader(): string | undefined {
-    if (!this.pendingAgyApproval) return undefined
-    if (this.pendingAgyApproval.expiresAtMs <= Date.now()) {
-      this.pendingAgyApproval = undefined
-      return undefined
-    }
-    return this.pendingAgyApproval.token
   }
 
   externalKeyState(): RouterExternalApiState {
@@ -419,7 +401,6 @@ export class RouterService {
     this.playground.set(requestId, controller)
     const started = Date.now()
     const stream = input.stream !== false
-    const agyApproval = apiModelOnly ? undefined : this.agyApprovalHeader()
     onEvent({ requestId, type: 'phase', phase: 'connecting' })
     try {
       const response = await fetch(`${this.endpoint}/v1/chat/completions`, {
@@ -429,7 +410,6 @@ export class RouterService {
           authorization: `Bearer ${this.key}`,
           [ROUTER_HEADERS.requestId]: requestId,
           ...(combo ? { [ROUTER_HEADERS.combo]: combo } : {}),
-          ...(agyApproval ? { [ROUTER_HEADERS.agyApproval]: agyApproval } : {}),
         },
         body: JSON.stringify({ model, messages: input.messages, stream, ...(apiModelOnly ? { nd_require_api_model: true } : {}) }),
         signal: controller.signal,

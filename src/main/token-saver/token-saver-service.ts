@@ -372,7 +372,7 @@ function detectExternalApps(settings: TokenSaverSettings, installer: TokenSaverI
       enabled: false,
       managed: false,
       support: 'limited',
-      detail: 'Antigravity account sign-in is supported in this release. External app optimization stays off until a safe global integration is available.',
+      detail: 'Manage Antigravity sign-in through the official CLI.',
     },
   ]
 }

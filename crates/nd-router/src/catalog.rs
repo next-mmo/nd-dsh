@@ -6,6 +6,8 @@ pub const KIND_OVH_KEPLER: &str = "ovh-kepler";
 pub const KIND_FREE_AI: &str = "free-ai";
 pub const KIND_KILO: &str = "kilo-gateway";
 pub const KIND_FREE_GEMINI_API: &str = "free-gemini-api";
+pub const ANTIGRAVITY_RETIRED: &str =
+    "Use Antigravity in ND Chat. For Router inference, configure a Gemini API provider.";
 pub const KIND_ANTIGRAVITY: &str = "antigravity";
 pub const KIND_GEMINI_CLI: &str = "gemini-cli";
 pub const KIND_QODER: &str = "qoder";
@@ -55,7 +57,7 @@ pub fn normalize_kind(value: &str) -> Result<String, String> {
         "free-gemini-api" | "free-gemini" | "gemini-free" | "gemini-4-free" => {
             Ok(KIND_FREE_GEMINI_API.to_owned())
         }
-        "antigravity" | "agy" => Ok(KIND_ANTIGRAVITY.to_owned()),
+        "antigravity" | "agy" => Err(ANTIGRAVITY_RETIRED.to_owned()),
         "gemini-cli" | "gemini" => Ok(KIND_GEMINI_CLI.to_owned()),
         "qoder" | "qoder-cli" => Ok(KIND_QODER.to_owned()),
         "codex-cli" | "codex" => Ok(KIND_CODEX_CLI.to_owned()),
@@ -130,8 +132,7 @@ pub fn is_free_api_kind(kind: &str) -> bool {
 pub fn is_cli_kind(kind: &str) -> bool {
     matches!(
         kind,
-        KIND_ANTIGRAVITY
-            | KIND_GEMINI_CLI
+        KIND_GEMINI_CLI
             | KIND_QODER
             | KIND_CODEX_CLI
             | KIND_CLAUDE_CLI

@@ -54,6 +54,11 @@ export class NdRestApiService {
 
   private readonly options: NdRestApiServiceOptions
 
+  private usesAntigravity(engineId: string, sessionId?: string): boolean {
+    return engineId === ANTIGRAVITY_ENGINE_ID
+      || Boolean(sessionId && this.options.engineRouter.engineForSession(sessionId) === ANTIGRAVITY_ENGINE_ID)
+  }
+
   constructor(options: NdRestApiServiceOptions) {
     this.options = options
     this.infoFilePath = join(options.userDataPath, 'nd-rest-api.json')
@@ -327,11 +332,11 @@ export class NdRestApiService {
 
     // Unattended batch inference must never run on a consumer Google account
     // through the Antigravity CLI. SRT dubbing jobs belong to a local model or
-    // an authorized API provider; the AGY lane stays manual/approved.
-    if (engineId === ANTIGRAVITY_ENGINE_ID) {
+    // an authorized API provider; Antigravity runs as a dedicated chat engine.
+    if (this.usesAntigravity(engineId, requestData.sessionId)) {
       sendJson(res, 403, {
         ok: false,
-        error: 'The Antigravity CLI is reserved for manual, approved use in ND Chat and the Router playground. Batch SRT translation must use a local model or an authorized API provider.',
+        error: 'The Antigravity CLI is reserved for use in ND Chat. Batch SRT translation must use a local model or an authorized API provider.',
       })
       return
     }
@@ -425,10 +430,10 @@ export class NdRestApiService {
 
     // Same rule as batch SRT jobs: exposed REST endpoints are unattended and
     // must not drive a consumer Antigravity account.
-    if (engineId === ANTIGRAVITY_ENGINE_ID) {
+    if (this.usesAntigravity(engineId, requestData.sessionId)) {
       sendJson(res, 403, {
         ok: false,
-        error: 'The Antigravity CLI is reserved for manual, approved use in ND Chat and the Router playground. REST jobs must use a local model or an authorized API provider.',
+        error: 'The Antigravity CLI is reserved for use in ND Chat. REST jobs must use a local model or an authorized API provider.',
       })
       return
     }

@@ -1277,7 +1277,7 @@ export class EngineSessionRouter {
     return this.worktreeGuard?.(cwd) === true
   }
 
-  private engineForSession(sessionId: string): string {
+  engineForSession(sessionId: string): string {
     const logical = this.logicalEngineBySession.get(sessionId)
     if (logical) return logical
     for (const [engineId, direct] of this.directEngines) {
