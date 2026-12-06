@@ -1,0 +1,216 @@
+//! JS bindings for `src/main/vault/`: generated from the signatures in `port.rs` by rust-anything.
+//! Regenerate with `rust-anything refresh` after changing them.
+
+use napi_derive::napi;
+
+pub mod js;
+pub mod port;
+pub mod wire;
+
+#[allow(unused_imports)]
+use serde_json::Value;
+pub mod utf16;
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown panic".into())
+}
+
+#[allow(dead_code)]
+fn run<T>(f: impl FnOnce() -> Result<T, String>) -> napi::Result<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(result) => result.map_err(napi::Error::from_reason),
+        Err(payload) => Err(napi::Error::from_reason(format!(
+            "Rust panic: {}",
+            panic_message(&*payload)
+        ))),
+    }
+}
+
+/// `isVaultRefField`.
+#[napi(js_name = "isVaultRefField")]
+pub fn is_vault_ref_field(value: String) -> napi::Result<bool> {
+    run(move || {
+        let out = port::is_vault_ref_field(value)?;
+        Ok(out)
+    })
+}
+
+/// `parseVaultRef`.
+#[napi(js_name = "parseVaultRef")]
+pub fn parse_vault_ref(value: String) -> napi::Result<String> {
+    run(move || {
+        let out = port::parse_vault_ref(value)?;
+        crate::js::to_json(&out)
+    })
+}
+
+/// `formatVaultRef`.
+#[napi(js_name = "formatVaultRef")]
+pub fn format_vault_ref(entry_id: String, field: String) -> napi::Result<String> {
+    run(move || {
+        let field = crate::js::from_json(&field)?;
+        let out = port::format_vault_ref(entry_id, field)?;
+        Ok(out)
+    })
+}
+
+/// `extractTemplateRefs`.
+#[napi(js_name = "extractTemplateRefs")]
+pub fn extract_template_refs(template: String) -> napi::Result<String> {
+    run(move || {
+        let out = port::extract_template_refs(template)?;
+        crate::js::to_json(&out)
+    })
+}
+
+/// `replaceTemplateRefs`.
+#[napi(js_name = "replaceTemplateRefs")]
+pub fn replace_template_refs(template: String, values: String) -> napi::Result<String> {
+    run(move || {
+        let values = crate::js::from_json(&values)?;
+        let out = port::replace_template_refs(template, values)?;
+        Ok(out)
+    })
+}
+
+// ---- the binary wire ------------------------------------------------------------------------
+
+thread_local! {
+    static WIRE: std::cell::RefCell<Option<(napi::bindgen_prelude::Uint8Array, napi::bindgen_prelude::Uint8Array)>> =
+        const { std::cell::RefCell::new(None) };
+    static PENDING: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Registers the argument and result buffers `index.cjs` writes to and reads from.
+#[napi(js_name = "rustAnythingWireInit")]
+pub fn rust_anything_wire_init(
+    input: napi::bindgen_prelude::Uint8Array,
+    output: napi::bindgen_prelude::Uint8Array,
+) {
+    WIRE.with(|w| *w.borrow_mut() = Some((input, output)));
+}
+
+/// Copies a result that did not fit into the (now larger) result buffer.
+#[napi(js_name = "rustAnythingWireFlush")]
+pub fn rust_anything_wire_flush() -> f64 {
+    let bytes = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    WIRE.with(|w| {
+        let mut w = w.borrow_mut();
+        let Some((_, output)) = w.as_mut() else {
+            return -1.0;
+        };
+        // SAFETY: the call is synchronous; JS does not touch `output` until it returns.
+        let out = unsafe { output.as_mut() };
+        let n = bytes.len().min(out.len());
+        out[..n].copy_from_slice(&bytes[..n]);
+        n as f64
+    })
+}
+
+/// Reads `len` argument bytes, runs `f`, and writes its result; a negative return is the size
+/// of a result that did not fit, kept for `rustAnythingWireFlush`.
+fn wire_io(
+    len: u32,
+    f: impl FnOnce(&mut wire::Reader, &mut wire::Writer) -> Result<(), String>,
+) -> napi::Result<f64> {
+    WIRE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some((input, output)) = guard.as_mut() else {
+            return Err(napi::Error::from_reason(
+                "rust-anything: the wire buffers are not registered",
+            ));
+        };
+        let len = (len as usize).min(input.len());
+        let mut w = wire::Writer::default();
+        match run(|| f(&mut wire::Reader::new(&input[..len]), &mut w)) {
+            // A result of another shape than the TS type: JS runs the call through JSON.
+            Err(e) if e.reason.starts_with(wire::MISMATCH) => return Ok(f64::NAN),
+            other => other?,
+        }
+        // SAFETY: the call is synchronous; JS does not touch `output` until it returns.
+        let out = unsafe { output.as_mut() };
+        let n = w.0.len();
+        if n > out.len() {
+            PENDING.with(|p| *p.borrow_mut() = w.0);
+            return Ok(-(n as f64));
+        }
+        out[..n].copy_from_slice(&w.0);
+        Ok(n as f64)
+    })
+}
+
+static S_PARSE_VAULT_REF_OUT: wire::Schema = wire::Schema::OptJs(&wire::Schema::Obj(&[
+    ("raw", wire::Schema::Str16),
+    ("target", wire::Schema::Str16),
+    ("field", wire::Schema::Dyn),
+]));
+
+/// `parseVaultRef` over the binary wire.
+#[napi(js_name = "parseVaultRefWire")]
+pub fn parse_vault_ref_wire(len: u32) -> napi::Result<f64> {
+    wire_io(len, |r, w| {
+        let value: String = r.string16()?;
+        let out = &port::parse_vault_ref(value)?;
+        match out {
+            Some(x0) => {
+                w.tag(1);
+                wire::write_value(w, x0, S_PARSE_VAULT_REF_OUT.inner())?;
+            }
+            None => w.tag(0),
+        }
+        Ok(())
+    })
+}
+
+static S_FORMAT_VAULT_REF_1: wire::Schema = wire::Schema::Dyn;
+
+/// `formatVaultRef` over the binary wire.
+#[napi(js_name = "formatVaultRefWire")]
+pub fn format_vault_ref_wire(len: u32) -> napi::Result<f64> {
+    wire_io(len, |r, w| {
+        let entry_id: String = r.string16()?;
+        let field: Value = wire::read_value(r, &S_FORMAT_VAULT_REF_1)?;
+        let out = &port::format_vault_ref(entry_id, field)?;
+        w.string16(out);
+        Ok(())
+    })
+}
+
+static S_EXTRACT_TEMPLATE_REFS_OUT: wire::Schema = wire::Schema::List(&wire::Schema::Obj(&[
+    ("raw", wire::Schema::Str16),
+    ("target", wire::Schema::Str16),
+    ("field", wire::Schema::Dyn),
+]));
+
+/// `extractTemplateRefs` over the binary wire.
+#[napi(js_name = "extractTemplateRefsWire")]
+pub fn extract_template_refs_wire(len: u32) -> napi::Result<f64> {
+    wire_io(len, |r, w| {
+        let template: String = r.string16()?;
+        let out = &port::extract_template_refs(template)?;
+        w.tag(1);
+        w.count(out.len());
+        for x0 in out.iter() {
+            wire::write_value(w, x0, S_EXTRACT_TEMPLATE_REFS_OUT.inner())?;
+        }
+        Ok(())
+    })
+}
+
+static S_REPLACE_TEMPLATE_REFS_1: wire::Schema = wire::Schema::Dyn;
+
+/// `replaceTemplateRefs` over the binary wire.
+#[napi(js_name = "replaceTemplateRefsWire")]
+pub fn replace_template_refs_wire(len: u32) -> napi::Result<f64> {
+    wire_io(len, |r, w| {
+        let template: String = r.string16()?;
+        let values: Value = wire::read_value(r, &S_REPLACE_TEMPLATE_REFS_1)?;
+        let out = &port::replace_template_refs(template, values)?;
+        w.string16(out);
+        Ok(())
+    })
+}

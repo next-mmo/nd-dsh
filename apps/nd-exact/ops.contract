@@ -1,0 +1,862 @@
+// Operations workspace views for ND-DSH Exact (`apps/nd-exact`).
+// Owned by @exact-ui-ops; consumed by app.contract.
+// Covers Organization/Tasks, Source Control, Extensions Catalog,
+// Router/Token-Saver Settings, and Electron Host-Bridge Status views.
+
+use EmptyState, Badge from "exact:content"
+use NdReply, NdOrgTask, NdOrgAgent, NdOrgSnapshot from "./shapes.contract"
+use NdGitChange, NdGitStatus, NdExtensionItem, NdProviderRoute from "./shapes.contract"
+use NdTokenSaverConfig, NdHostBridgeItem, NdOpsSnapshot from "./shapes.contract"
+
+fn statusColor(status: string): string =
+  (status == "ok" or status == "completed" or status == "ready" or status == "connected" or status == "healthy" or status == "active" or status == "online"
+    ? "status.success"
+    : status == "in_progress" or status == "review" or status == "starting" or status == "idle" or status == "host-bridged"
+      ? "accent.primary"
+      : status == "blocked" or status == "error" or status == "offline" or status == "disconnected"
+        ? "status.danger"
+        : "status.warning")
+
+fn priorityColor(priority: string): string =
+  (priority == "urgent" or priority == "high"
+    ? "status.danger"
+    : priority == "medium"
+      ? "status.warning"
+      : "text.secondary")
+
+fn gitBadgeColor(status: string): string =
+  (status == "A" or status == "U"
+    ? "status.success"
+    : status == "D" or status == "!"
+      ? "status.danger"
+      : "status.warning")
+
+fn sectionTitle(sec: string): string =
+  (sec == "git"
+    ? "Source Control"
+    : sec == "extensions"
+      ? "Extensions Catalog"
+      : sec == "router"
+        ? "Router & Token Saver"
+        : sec == "settings"
+          ? "Settings & Host Bridges"
+          : "Organization & Tasks")
+
+fn sectionSubtitle(sec: string): string =
+  (sec == "git"
+    ? "Stage, inspect diffs, and commit repository changes"
+    : sec == "extensions"
+      ? "Manage installed packages, catalog discovery, and per-context activation"
+      : sec == "router"
+        ? "Configure provider routes, health pings, and Token Saver budget"
+        : sec == "settings"
+          ? "Workspace runtime summary and Electron WebContentsView / ND Pencil bridges"
+          : "Delivery board, agent roster, and autonomous execution status")
+
+component OpsSectionNav
+  props
+    section: string
+    onSwitchView: action
+  view
+    row role="tablist" aria-label="Operations sections" display="flex" align-items="center" gap=4 flex-wrap="wrap"
+      padding=4 border-radius=10 border-width=1 border-style="solid" border-color="border.soft"
+      background-color="surface.track"
+      button role="tab" aria-selected=(section == "company") press=onSwitchView("company") testId="ops-tab-company"
+        min-height=28 padding="0 10px" border-radius=7 border-width=1 border-style="solid"
+        border-color=(section == "company" ? "border.strong" : "transparent")
+        background-color=(section == "company" ? "surface.thumb" : "transparent")
+        color=(section == "company" ? "text.primary" : "text.secondary")
+        text "Organization" font-size="-exact-footnote" font-weight=(section == "company" ? 600 : 500) white-space="nowrap"
+      button role="tab" aria-selected=(section == "git") press=onSwitchView("git") testId="ops-tab-git"
+        min-height=28 padding="0 10px" border-radius=7 border-width=1 border-style="solid"
+        border-color=(section == "git" ? "border.strong" : "transparent")
+        background-color=(section == "git" ? "surface.thumb" : "transparent")
+        color=(section == "git" ? "text.primary" : "text.secondary")
+        text "Source Control" font-size="-exact-footnote" font-weight=(section == "git" ? 600 : 500) white-space="nowrap"
+      button role="tab" aria-selected=(section == "extensions") press=onSwitchView("extensions") testId="ops-tab-extensions"
+        min-height=28 padding="0 10px" border-radius=7 border-width=1 border-style="solid"
+        border-color=(section == "extensions" ? "border.strong" : "transparent")
+        background-color=(section == "extensions" ? "surface.thumb" : "transparent")
+        color=(section == "extensions" ? "text.primary" : "text.secondary")
+        text "Extensions" font-size="-exact-footnote" font-weight=(section == "extensions" ? 600 : 500) white-space="nowrap"
+      button role="tab" aria-selected=(section == "router") press=onSwitchView("router") testId="ops-tab-router"
+        min-height=28 padding="0 10px" border-radius=7 border-width=1 border-style="solid"
+        border-color=(section == "router" ? "border.strong" : "transparent")
+        background-color=(section == "router" ? "surface.thumb" : "transparent")
+        color=(section == "router" ? "text.primary" : "text.secondary")
+        text "Router & Saver" font-size="-exact-footnote" font-weight=(section == "router" ? 600 : 500) white-space="nowrap"
+      button role="tab" aria-selected=(section == "settings") press=onSwitchView("settings") testId="ops-tab-settings"
+        min-height=28 padding="0 10px" border-radius=7 border-width=1 border-style="solid"
+        border-color=(section == "settings" ? "border.strong" : "transparent")
+        background-color=(section == "settings" ? "surface.thumb" : "transparent")
+        color=(section == "settings" ? "text.primary" : "text.secondary")
+        text "Host Bridges" font-size="-exact-footnote" font-weight=(section == "settings" ? 600 : 500) white-space="nowrap"
+
+component OrgPanel
+  props
+    org: NdOrgSnapshot
+    activeProjectName: string
+    orgSubTab: string
+    taskFilter: string
+    taskTitle: string
+    taskPriority: string
+    createBusy: bool
+    updateBusy: bool
+    onSelectOrgSubTab: action
+    onSelectTaskFilter: action
+    onEditTaskTitle: action
+    onSelectTaskPriority: action
+    onCreateTask: action
+    onSetTaskStatus: action
+  derive filteredTasks = taskFilter == "all" ? org.tasks : org.tasks.filter(t => t.status == taskFilter)
+  view
+    column gap=12 min-width=0 testId="ops-org-view"
+      // Summary card
+      row display="flex" align-items="center" justify-content="space-between" gap=12 flex-wrap="wrap"
+        padding=14 border-radius=12 border-width=1 border-style="solid" border-color="border.soft"
+        background-color="surface.card" min-width=0
+        column gap=4 flex=1 min-width=0
+          row display="flex" align-items="center" gap=8 flex-wrap="wrap"
+            text (org.companyName != "" ? org.companyName : "AI Company") role="heading" aria-level=3 font-size="-exact-headline" font-weight=700 color="text.primary" testId="ops-org-company"
+            if activeProjectName != ""
+              Badge(label=activeProjectName, tint=none)
+          text (org.companyMission != "" ? org.companyMission : "Software delivery operating system") font-size="-exact-footnote" color="text.secondary"
+        row display="flex" align-items="center" gap=10 flex-wrap="wrap" flex-shrink=0
+          column align-items="center" padding="6px 12px" border-radius=8 background-color="surface.zero" border-width=1 border-style="solid" border-color="border.soft"
+            text `${org.activeRuns}` font-size="-exact-headline" font-weight=700 font-variant-numeric="tabular-nums" color="accent.primary" testId="ops-org-runs"
+            text "Active runs" font-size="-exact-caption2" color="text.faint"
+          column align-items="center" padding="6px 12px" border-radius=8 background-color="surface.zero" border-width=1 border-style="solid" border-color="border.soft"
+            text `${org.completedTasks}` font-size="-exact-headline" font-weight=700 font-variant-numeric="tabular-nums" color="status.success" testId="ops-org-completed"
+            text "Completed" font-size="-exact-caption2" color="text.faint"
+
+      // Sub-tabs: Tasks vs Agents
+      row role="tablist" aria-label="Organization panels" display="flex" align-items="center" gap=4
+        padding=3 border-radius=8 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.track" align-self="flex-start"
+        button role="tab" aria-selected=(orgSubTab == "tasks") press=onSelectOrgSubTab("tasks") testId="ops-org-tab-tasks"
+          min-height=26 padding="0 10px" border-radius=6 border-width=1 border-style="solid"
+          border-color=(orgSubTab == "tasks" ? "border.strong" : "transparent")
+          background-color=(orgSubTab == "tasks" ? "surface.thumb" : "transparent")
+          color=(orgSubTab == "tasks" ? "text.primary" : "text.secondary")
+          text `Tasks (${org.tasks.length})` font-size="-exact-footnote" font-weight=(orgSubTab == "tasks" ? 600 : 500)
+        button role="tab" aria-selected=(orgSubTab == "agents") press=onSelectOrgSubTab("agents") testId="ops-org-tab-agents"
+          min-height=26 padding="0 10px" border-radius=6 border-width=1 border-style="solid"
+          border-color=(orgSubTab == "agents" ? "border.strong" : "transparent")
+          background-color=(orgSubTab == "agents" ? "surface.thumb" : "transparent")
+          color=(orgSubTab == "agents" ? "text.primary" : "text.secondary")
+          text `Agents (${org.agents.length})` font-size="-exact-footnote" font-weight=(orgSubTab == "agents" ? 600 : 500)
+
+      if orgSubTab == "tasks"
+        column role="tabpanel" gap=10 min-width=0 testId="ops-org-tasks-panel"
+          // Task composer
+          row display="flex" align-items="center" gap=8 flex-wrap="wrap" padding=10
+            border-radius=10 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.card"
+            input value=taskTitle input=onEditTaskTitle submit=onCreateTask placeholder="New delivery task title..."
+              aria-label="New task title" testId="ops-task-title" flex=1 min-width="11rem"
+              min-height=32 padding="0 10px" border-radius=7 border-width=1 border-style="solid" border-color="border.strong"
+              background-color="surface.zero" color="text.primary" font-size="-exact-subheadline"
+            select value=taskPriority change=onSelectTaskPriority aria-label="Task priority" testId="ops-task-priority"
+              min-height=32 padding="0 8px" border-radius=7 border-width=1 border-style="solid" border-color="border.strong"
+              background-color="surface.zero" color="text.primary" font-size="-exact-footnote"
+              option "Low" value="low"
+              option "Medium" value="medium"
+              option "High" value="high"
+              option "Urgent" value="urgent"
+            button press=onCreateTask buttonStyle="filled" disabled=(taskTitle.trim() == "" or createBusy) testId="ops-task-create"
+              min-height=32 padding="0 12px" flex-shrink=0
+              text (createBusy ? "Adding..." : "Create Task") font-size="-exact-footnote" font-weight=600
+
+          // Status filter bar
+          row role="radiogroup" aria-label="Task status filter" display="flex" align-items="center" gap=4 flex-wrap="wrap"
+            for st in ["all", "ready", "in_progress", "review", "blocked", "completed"] key=st
+              button role="radio" aria-checked=(taskFilter == st) press=onSelectTaskFilter(st) testId=`ops-task-filter-${st}`
+                min-height=26 padding="0 10px" border-radius=999 border-width=1 border-style="solid"
+                border-color=(taskFilter == st ? "accent.primary" : "border.soft")
+                background-color=(taskFilter == st ? "surface.selected" : "surface.card")
+                color=(taskFilter == st ? "text.selected" : "text.secondary")
+                text st font-size="-exact-caption1" font-weight=500
+
+          // Task rows
+          if filteredTasks.length == 0
+            EmptyState(symbol="symbol:list", title="No tasks in this view", message="Create a delivery task above or switch the status filter.")
+          else
+            column gap=8 min-width=0
+              for t in filteredTasks key=t.id
+                column gap=8 padding=12 border-radius=10 border-width=1 border-style="solid" border-color="border.soft"
+                  background-color="surface.card" min-width=0 testId=`ops-task-${t.id}`
+                  row display="flex" align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap" min-width=0
+                    text t.title font-size="-exact-subheadline" font-weight=600 color="text.primary" flex=1 min-width=0
+                    row display="flex" align-items="center" gap=6 flex-shrink=0
+                      box padding="2px 8px" border-radius=999 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.zero"
+                        text t.priority font-size="-exact-caption2" font-weight=600 color=priorityColor(t.priority)
+                      box padding="2px 8px" border-radius=999 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.zero"
+                        text t.status font-size="-exact-caption2" font-weight=600 color=statusColor(t.status)
+                  row display="flex" align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap" min-width=0
+                    text `${t.assigneeName != "" ? t.assigneeName : "Unassigned"} · ${t.assigneeKind != "" ? t.assigneeKind : "agent"} · ${t.updatedLabel}` font-size="-exact-caption1" color="text.secondary" min-width=0
+                    row display="flex" align-items="center" gap=4 flex-wrap="wrap" flex-shrink=0
+                      if t.status != "in_progress"
+                        button press=onSetTaskStatus(t.id, "in_progress") disabled=updateBusy aria-label=`Start ${t.title}` testId=`ops-task-start-${t.id}`
+                          min-height=26 padding="0 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero"
+                          text "Start" font-size="-exact-caption1" color="text.primary"
+                      if t.status != "review"
+                        button press=onSetTaskStatus(t.id, "review") disabled=updateBusy aria-label=`Move ${t.title} to review` testId=`ops-task-review-${t.id}`
+                          min-height=26 padding="0 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero"
+                          text "Review" font-size="-exact-caption1" color="text.primary"
+                      if t.status != "completed"
+                        button press=onSetTaskStatus(t.id, "completed") disabled=updateBusy aria-label=`Complete ${t.title}` testId=`ops-task-complete-${t.id}`
+                          min-height=26 padding="0 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero"
+                          text "Complete" font-size="-exact-caption1" color="status.success"
+                      if t.status != "blocked"
+                        button press=onSetTaskStatus(t.id, "blocked") disabled=updateBusy aria-label=`Mark ${t.title} blocked` testId=`ops-task-block-${t.id}`
+                          min-height=26 padding="0 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero"
+                          text "Block" font-size="-exact-caption1" color="status.danger"
+      else
+        column role="tabpanel" gap=8 min-width=0 testId="ops-org-agents-panel"
+          if org.agents.length == 0
+            EmptyState(symbol="symbol:person", title="No agents registered", message="Agents appear here when configured for the active company.")
+          else
+            for a in org.agents key=a.id
+              row display="flex" align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+                padding=12 border-radius=10 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.card"
+                min-width=0 testId=`ops-agent-${a.id}`
+                column gap=3 flex=1 min-width=0
+                  row display="flex" align-items="center" gap=8 flex-wrap="wrap"
+                    text a.name font-size="-exact-subheadline" font-weight=600 color="text.primary"
+                    text a.roleTitle font-size="-exact-caption1" color="text.secondary"
+                  text (a.currentTask != "" ? a.currentTask : "Idle — awaiting assignment") font-size="-exact-caption1" color="text.faint"
+                row display="flex" align-items="center" gap=6 flex-shrink=0
+                  Badge(label=a.engineId, tint=none)
+                  box padding="2px 8px" border-radius=999 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.zero"
+                    text a.status font-size="-exact-caption2" font-weight=600 color=statusColor(a.status)
+
+component GitPanel
+  props
+    git: NdGitStatus
+    commitMessage: string
+    stageBusy: bool
+    commitBusy: bool
+    onEditCommitMessage: action
+    onCommit: action
+    onToggleStage: action
+    onOpenDiff: action
+    onOpenFile: action
+    onRefresh: action
+  derive stagedChanges = git.changes.filter(c => c.staged)
+  derive unstagedChanges = git.changes.filter(c => not c.staged)
+  view
+    column gap=10 min-width=0 testId="ops-git-view"
+      // Branch & sync summary (stacks cleanly inside 240px Explorer sidebar or full width)
+      column gap=6 padding=10 border-radius=10 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.card" min-width=0
+        row display="flex" align-items="center" justify-content="space-between" gap=6 min-width=0
+          row display="flex" align-items="center" gap=6 flex-wrap="wrap" flex=1 min-width=0
+            Badge(label=(git.branch != "" ? git.branch : "HEAD"), tint=none)
+            if git.ahead > 0
+              text `↑ ${git.ahead}` font-size="-exact-caption1" font-weight=600 color="accent.primary"
+            if git.behind > 0
+              text `↓ ${git.behind}` font-size="-exact-caption1" font-weight=600 color="status.warning"
+          button press=onRefresh aria-label="Refresh source control" testId="ops-git-refresh"
+            min-height=28 padding="0 9px" border-radius=7 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero" flex-shrink=0
+            row display="flex" align-items="center" gap=5
+              image "symbol:refresh" width=13 height=13 color="text.soft"
+              text "Refresh" font-size="-exact-caption1" color="text.primary"
+        text (git.repoRoot != "" ? git.repoRoot : "No repository root") font-size="-exact-caption1" color="text.secondary"
+          overflow="hidden" text-overflow="ellipsis" white-space="nowrap" min-width=0
+        text (git.recentCommit != "" ? `Latest: ${git.recentCommit}` : "No recent commit summary") font-size="-exact-caption2" color="text.faint"
+          overflow="hidden" text-overflow="ellipsis" white-space="nowrap" min-width=0
+
+      // Commit composer
+      column gap=8 padding=10 border-radius=10 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.card" min-width=0
+        textarea value=commitMessage input=onEditCommitMessage rows=2 placeholder="Commit message..."
+          aria-label="Commit message" testId="ops-git-commit-input"
+          padding=8 border-radius=7 border-width=1 border-style="solid" border-color="border.strong"
+          background-color="surface.zero" color="text.primary" font-size="-exact-footnote" min-width=0
+        row display="flex" align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+          text `Staged files: ${stagedChanges.length}` font-size="-exact-caption1" color="text.secondary"
+          button press=onCommit buttonStyle="filled" disabled=(commitMessage.trim() == "" or stagedChanges.length == 0 or commitBusy) testId="ops-git-commit-btn"
+            min-height=30 padding="0 12px" flex-shrink=0
+            text (commitBusy ? "Committing..." : stagedChanges.length > 0 ? `Commit (${stagedChanges.length})` : "Commit") font-size="-exact-footnote" font-weight=600
+
+      if git.changes.length == 0
+        EmptyState(symbol="symbol:checkmark", title="Working tree clean", message="No staged, unstaged, or untracked changes.")
+      else
+        column gap=10 min-width=0
+          if stagedChanges.length > 0
+            column gap=6 min-width=0
+              text `Staged Changes (${stagedChanges.length})` role="heading" aria-level=3 font-size="-exact-caption1" font-weight=600 color="text.secondary"
+              for c in stagedChanges key=`${c.path}:s`
+                column gap=6 padding="8px 10px" border-radius=8 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.card"
+                  min-width=0 testId=`ops-git-staged-${c.path}`
+                  row display="flex" align-items="center" gap=6 min-width=0
+                    box min-width="1.25rem" min-height="1.25rem" padding="1px 5px" border-radius=5 display="flex" align-items="center" justify-content="center" background-color="surface.zero" border-width=1 border-style="solid" border-color="border.soft" flex-shrink=0
+                      text c.status font-size="-exact-caption2" font-weight=700 color=gitBadgeColor(c.status)
+                    text c.path font-size="-exact-footnote" color="text.primary" flex=1 min-width=0
+                      overflow="hidden" text-overflow="ellipsis" white-space="nowrap"
+                  row display="flex" align-items="center" justify-content="flex-end" gap=4 flex-wrap="wrap" flex-shrink=0
+                    button press=onOpenDiff(c.path, true) aria-label=`Diff ${c.path}` testId=`ops-git-diff-s-${c.path}`
+                      min-height=26 padding="0 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero" flex-shrink=0
+                      text "Diff" font-size="-exact-caption1" color="text.primary"
+                    button press=onOpenFile(c.path) aria-label=`Open ${c.path}` testId=`ops-git-open-s-${c.path}`
+                      min-height=26 padding="0 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero" flex-shrink=0
+                      text "Open" font-size="-exact-caption1" color="text.primary"
+                    button press=onToggleStage(c.path, false) disabled=stageBusy aria-label=`Unstage ${c.path}` testId=`ops-git-unstage-${c.path}`
+                      min-height=26 padding="0 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero" flex-shrink=0
+                      text "Unstage" font-size="-exact-caption1" color="status.warning"
+
+          if unstagedChanges.length > 0
+            column gap=6 min-width=0
+              text `Changes (${unstagedChanges.length})` role="heading" aria-level=3 font-size="-exact-caption1" font-weight=600 color="text.secondary"
+              for c in unstagedChanges key=`${c.path}:u`
+                column gap=6 padding="8px 10px" border-radius=8 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.card"
+                  min-width=0 testId=`ops-git-unstaged-${c.path}`
+                  row display="flex" align-items="center" gap=6 min-width=0
+                    box min-width="1.25rem" min-height="1.25rem" padding="1px 5px" border-radius=5 display="flex" align-items="center" justify-content="center" background-color="surface.zero" border-width=1 border-style="solid" border-color="border.soft" flex-shrink=0
+                      text c.status font-size="-exact-caption2" font-weight=700 color=gitBadgeColor(c.status)
+                    text c.path font-size="-exact-footnote" color="text.primary" flex=1 min-width=0
+                      overflow="hidden" text-overflow="ellipsis" white-space="nowrap"
+                  row display="flex" align-items="center" justify-content="flex-end" gap=4 flex-wrap="wrap" flex-shrink=0
+                    button press=onOpenDiff(c.path, false) aria-label=`Diff ${c.path}` testId=`ops-git-diff-u-${c.path}`
+                      min-height=26 padding="0 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero" flex-shrink=0
+                      text "Diff" font-size="-exact-caption1" color="text.primary"
+                    button press=onOpenFile(c.path) aria-label=`Open ${c.path}` testId=`ops-git-open-u-${c.path}`
+                      min-height=26 padding="0 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero" flex-shrink=0
+                      text "Open" font-size="-exact-caption1" color="text.primary"
+                    button press=onToggleStage(c.path, true) disabled=stageBusy aria-label=`Stage ${c.path}` testId=`ops-git-stage-${c.path}`
+                      min-height=26 padding="0 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero" flex-shrink=0
+                      text "Stage" font-size="-exact-caption1" color="status.success"
+
+component ExtensionsPanel
+  props
+    extensions: NdExtensionItem[]
+    extQuery: string
+    extFilter: string
+    toggleBusy: bool
+    installBusy: bool
+    onEditQuery: action
+    onSelectFilter: action
+    onToggleExtension: action
+    onInstallExtension: action
+    onSwitchView: action
+  derive q = extQuery.trim().toLowerCase()
+  derive filtered = extensions.filter(ext => (extFilter == "all" or (extFilter == "installed" and ext.installed) or (extFilter == "discover" and not ext.installed)) and (q == "" or ext.name.toLowerCase().includes(q) or ext.description.toLowerCase().includes(q) or ext.id.toLowerCase().includes(q)))
+  view
+    column gap=12 min-width=0 testId="ops-ext-view"
+      row display="flex" align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+        input type="search" value=extQuery input=onEditQuery placeholder="Search extensions..."
+          aria-label="Search extensions" testId="ops-ext-search" flex=1 min-width="11rem"
+          min-height=32 padding="0 10px" border-radius=8 border-width=1 border-style="solid" border-color="border.strong"
+          background-color="surface.zero" color="text.primary" font-size="-exact-subheadline"
+        row role="radiogroup" aria-label="Extension catalog filter" display="flex" align-items="center" gap=4
+          padding=3 border-radius=8 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.track" flex-shrink=0
+          for f in ["all", "installed", "discover"] key=f
+            button role="radio" aria-checked=(extFilter == f) press=onSelectFilter(f) testId=`ops-ext-filter-${f}`
+              min-height=26 padding="0 10px" border-radius=6 border-width=1 border-style="solid"
+              border-color=(extFilter == f ? "border.strong" : "transparent")
+              background-color=(extFilter == f ? "surface.thumb" : "transparent")
+              color=(extFilter == f ? "text.primary" : "text.secondary")
+              text (f == "all" ? "All" : f == "installed" ? "Installed" : "Discover") font-size="-exact-caption1" font-weight=500
+
+      if filtered.length == 0
+        EmptyState(symbol="symbol:package", title="No matching extensions", message="Adjust the search query or switch between Installed and Discover.")
+      else
+        column gap=8 min-width=0
+          for ext in filtered key=ext.id
+            column gap=8 padding=12 border-radius=10 border-width=1 border-style="solid" border-color="border.soft"
+              background-color="surface.card" min-width=0 testId=`ops-ext-${ext.id}`
+              row display="flex" align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap" min-width=0
+                column gap=3 flex=1 min-width=0
+                  row display="flex" align-items="center" gap=8 flex-wrap="wrap"
+                    text ext.name font-size="-exact-subheadline" font-weight=600 color="text.primary"
+                    text `v${ext.version}` font-size="-exact-caption1" color="text.faint"
+                    Badge(label=ext.kind, tint=none)
+                    if ext.hasWebView
+                      Badge(label="WebView", tint=none)
+                  text ext.description font-size="-exact-footnote" color="text.secondary"
+                row display="flex" align-items="center" gap=6 flex-shrink=0
+                  if ext.installed
+                    if ext.hasWebView
+                      button press=onSwitchView("settings") aria-label=`Inspect bridge for ${ext.name}` testId=`ops-ext-bridge-${ext.id}`
+                        min-height=28 padding="0 10px" border-radius=7 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero"
+                        text "Bridge" font-size="-exact-caption1" color="text.primary"
+                    button press=onToggleExtension(ext.id, not ext.enabled) disabled=toggleBusy
+                      aria-label=`${ext.enabled ? "Disable" : "Enable"} ${ext.name}` testId=`ops-ext-toggle-${ext.id}`
+                      min-height=28 padding="0 10px" border-radius=7 border-width=1 border-style="solid"
+                      border-color=(ext.enabled ? "border.strong" : "accent.primary")
+                      background-color=(ext.enabled ? "surface.zero" : "surface.selected")
+                      color=(ext.enabled ? "text.primary" : "text.selected")
+                      text (ext.enabled ? "Disable" : "Enable") font-size="-exact-caption1" font-weight=600
+                  else
+                    button press=onInstallExtension(ext.id) buttonStyle="filled" disabled=installBusy
+                      aria-label=`Install ${ext.name}` testId=`ops-ext-install-${ext.id}`
+                      min-height=28 padding="0 12px"
+                      text "Install" font-size="-exact-caption1" font-weight=600
+
+component RouterPanel
+  props
+    providers: NdProviderRoute[]
+    tokenSaver: NdTokenSaverConfig
+    saverModeDraft: string
+    saverBudgetDraft: string
+    toggleBusy: bool
+    pingBusy: bool
+    saveBusy: bool
+    onToggleProvider: action
+    onPingProvider: action
+    onSelectSaverMode: action
+    onEditSaverBudget: action
+    onSaveTokenSaver: action
+  derive effectiveMode = saverModeDraft != "" ? saverModeDraft : (tokenSaver.mode != "" ? tokenSaver.mode : "automatic")
+  derive enabledCount = providers.filter(p => p.enabled).length
+  view
+    column gap=14 min-width=0 testId="ops-router-view"
+      // Token Saver section
+      column gap=10 padding=14 border-radius=12 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.card" min-width=0
+        row display="flex" align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+          column gap=2 flex=1 min-width=0
+            text "Token Saver" role="heading" aria-level=3 font-size="-exact-headline" font-weight=700 color="text.primary"
+            text "Automatic context and prompt compaction with quality protection." font-size="-exact-footnote" color="text.secondary"
+          box padding="3px 9px" border-radius=999 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.zero" flex-shrink=0
+            text (tokenSaver.enabled ? "Enabled" : "Off") font-size="-exact-caption1" font-weight=600 color=(tokenSaver.enabled ? "status.success" : "text.faint")
+
+        row display="flex" align-items="center" gap=10 flex-wrap="wrap"
+          column padding="8px 12px" border-radius=8 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.zero"
+            text `${tokenSaver.tokensSaved}` font-size="-exact-headline" font-weight=700 font-variant-numeric="tabular-nums" color="text.primary" testId="ops-saver-tokens"
+            text "Tokens saved" font-size="-exact-caption2" color="text.faint"
+          column padding="8px 12px" border-radius=8 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.zero"
+            text `$${tokenSaver.estimatedSavedUsd.toFixed(2)}` font-size="-exact-headline" font-weight=700 font-variant-numeric="tabular-nums" color="status.success" testId="ops-saver-usd"
+            text "Estimated saved" font-size="-exact-caption2" color="text.faint"
+          column padding="8px 12px" border-radius=8 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.zero"
+            text `${tokenSaver.cacheHitRatePct}%` font-size="-exact-headline" font-weight=700 font-variant-numeric="tabular-nums" color="accent.primary" testId="ops-saver-cache"
+            text "Cache hit rate" font-size="-exact-caption2" color="text.faint"
+
+        row display="flex" align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+          row role="radiogroup" aria-label="Token Saver mode" display="flex" align-items="center" gap=4
+            padding=3 border-radius=8 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.track" flex-shrink=0
+            for m in ["off", "automatic", "advanced"] key=m
+              button role="radio" aria-checked=(effectiveMode == m) press=onSelectSaverMode(m) testId=`ops-saver-mode-${m}`
+                min-height=26 padding="0 10px" border-radius=6 border-width=1 border-style="solid"
+                border-color=(effectiveMode == m ? "border.strong" : "transparent")
+                background-color=(effectiveMode == m ? "surface.thumb" : "transparent")
+                color=(effectiveMode == m ? "text.primary" : "text.secondary")
+                text (m == "off" ? "Off" : m == "automatic" ? "Automatic" : "Advanced") font-size="-exact-caption1" font-weight=500
+          row display="flex" align-items="center" gap=6 flex-wrap="wrap"
+            text "Budget ($)" font-size="-exact-footnote" color="text.secondary"
+            input value=saverBudgetDraft input=onEditSaverBudget inputmode="decimal" placeholder=`${tokenSaver.monthlyBudgetUsd}`
+              aria-label="Monthly budget in USD" testId="ops-saver-budget" width="6rem"
+              min-height=30 padding="0 8px" border-radius=7 border-width=1 border-style="solid" border-color="border.strong"
+              background-color="surface.zero" color="text.primary" font-size="-exact-footnote"
+            button press=onSaveTokenSaver buttonStyle="filled" disabled=saveBusy testId="ops-saver-save"
+              min-height=30 padding="0 12px" flex-shrink=0
+              text (saveBusy ? "Saving..." : "Save") font-size="-exact-footnote" font-weight=600
+
+      // Provider Routes section
+      column gap=8 min-width=0
+        row display="flex" align-items="center" justify-content="space-between" gap=8
+          text `Provider Routes (${enabledCount}/${providers.length} active)` role="heading" aria-level=3 font-size="-exact-headline" font-weight=700 color="text.primary"
+        if providers.length == 0
+          EmptyState(symbol="symbol:globe", title="No provider routes", message="Configured OpenAI-compatible, DeepSeek, or local router providers appear here.")
+        else
+          column gap=8 min-width=0
+            for p in providers key=p.id
+              row display="flex" align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+                padding=12 border-radius=10 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.card"
+                min-width=0 testId=`ops-provider-${p.id}`
+                column gap=3 flex=1 min-width=0
+                  row display="flex" align-items="center" gap=8 flex-wrap="wrap"
+                    text p.name font-size="-exact-subheadline" font-weight=600 color="text.primary"
+                    Badge(label=p.kind, tint=none)
+                    box padding="2px 8px" border-radius=999 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.zero"
+                      text p.status font-size="-exact-caption2" font-weight=600 color=statusColor(p.status)
+                  text `${p.baseUrl} · ${p.latencyMs} ms · ${p.hasApiKey ? "API key set" : "No API key"}` font-size="-exact-caption1" color="text.secondary"
+                    overflow="hidden" text-overflow="ellipsis" white-space="nowrap" min-width=0
+                row display="flex" align-items="center" gap=6 flex-shrink=0
+                  button press=onPingProvider(p.id) disabled=pingBusy aria-label=`Ping ${p.name}` testId=`ops-provider-ping-${p.id}`
+                    min-height=28 padding="0 10px" border-radius=7 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero"
+                    text "Ping" font-size="-exact-caption1" color="text.primary"
+                  button press=onToggleProvider(p.id, not p.enabled) disabled=toggleBusy
+                    aria-label=`${p.enabled ? "Disable" : "Enable"} ${p.name}` testId=`ops-provider-toggle-${p.id}`
+                    min-height=28 padding="0 10px" border-radius=7 border-width=1 border-style="solid"
+                    border-color=(p.enabled ? "border.strong" : "accent.primary")
+                    background-color=(p.enabled ? "surface.zero" : "surface.selected")
+                    color=(p.enabled ? "text.primary" : "text.selected")
+                    text (p.enabled ? "Disable" : "Enable") font-size="-exact-caption1" font-weight=600
+
+component SettingsAndBridgePanel
+  props
+    activeCompanyName: string
+    activeProjectName: string
+    workspaceRoot: string
+    workspaceSelected: bool
+    tokenSaver: NdTokenSaverConfig
+    hostBridges: NdHostBridgeItem[]
+    onSwitchView: action
+    onPingBridge: action
+  view
+    column gap=14 min-width=0 testId="ops-settings-view"
+      // Control plane & workspace summary
+      column gap=8 padding=14 border-radius=12 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.card" min-width=0
+        text "Workspace & Control Plane" role="heading" aria-level=3 font-size="-exact-headline" font-weight=700 color="text.primary"
+        row display="flex" align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap" min-width=0
+          column gap=3 flex=1 min-width=0
+            text `Company: ${activeCompanyName != "" ? activeCompanyName : "Default"} · Project: ${activeProjectName != "" ? activeProjectName : "None"}` font-size="-exact-subheadline" font-weight=500 color="text.primary"
+            text (workspaceRoot != "" ? workspaceRoot : "No workspace root selected") font-size="-exact-caption1" color="text.secondary"
+              overflow="hidden" text-overflow="ellipsis" white-space="nowrap" min-width=0
+          Badge(label=(workspaceSelected ? "Selected workspace" : "Runtime fallback"), tint=none)
+        row display="flex" align-items="center" gap=6 flex-wrap="wrap"
+          text `Token Saver: ${tokenSaver.mode} · Budget $${tokenSaver.monthlyBudgetUsd.toFixed(2)}` font-size="-exact-caption1" color="text.secondary" flex=1 min-width=0
+          button press=onSwitchView("router") aria-label="Open Router and Token Saver settings" testId="ops-open-router-btn"
+            min-height=28 padding="0 10px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero" flex-shrink=0
+            text "Configure Router & Saver" font-size="-exact-caption1" color="text.primary"
+
+      // Electron-only Host-Bridge status views
+      column gap=8 min-width=0
+        column gap=2
+          text "Electron Host-Bridge Surfaces" role="heading" aria-level=3 font-size="-exact-headline" font-weight=700 color="text.primary"
+          text "BrowserPane (WebContentsView) and ND Pencil Freeform run as sandboxed Electron host surfaces bridged over loopback IPC." font-size="-exact-footnote" color="text.secondary"
+        if hostBridges.length == 0
+          EmptyState(symbol="symbol:layers", title="No host bridges reported", message="Start ND-DSH desktop host to attach BrowserPane and ND Pencil surfaces.")
+        else
+          column gap=8 min-width=0
+            for b in hostBridges key=b.id
+              column gap=6 padding=12 border-radius=10 border-width=1 border-style="solid" border-color="border.soft"
+                background-color="surface.card" min-width=0 testId=`ops-bridge-${b.id}`
+                row display="flex" align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap" min-width=0
+                  row display="flex" align-items="center" gap=8 flex-wrap="wrap" flex=1 min-width=0
+                    text b.title font-size="-exact-subheadline" font-weight=600 color="text.primary"
+                    Badge(label=b.surfaceKind, tint=none)
+                    box padding="2px 8px" border-radius=999 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.zero"
+                      text b.status font-size="-exact-caption2" font-weight=600 color=statusColor(b.status)
+                  button press=onPingBridge(b.title, b.status, b.activeUrl) aria-label=`Check ${b.title} status` testId=`ops-bridge-check-${b.id}`
+                    min-height=28 padding="0 10px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero" flex-shrink=0
+                    text "Check Bridge" font-size="-exact-caption1" color="text.primary"
+                text b.detail font-size="-exact-footnote" color="text.secondary"
+                if b.activeUrl != ""
+                  text `URL: ${b.activeUrl}` font-size="-exact-caption1" color="text.faint"
+                    overflow="hidden" text-overflow="ellipsis" white-space="nowrap" min-width=0
+
+component OpsWorkspace
+  props
+    section: string
+    activeCompanyId: string
+    activeCompanyName: string
+    activeProjectId: string
+    activeProjectName: string
+    workspaceRoot: string
+    workspaceSelected: bool
+    onOpenFile: action
+    onOpenDiff: action
+    onSwitchView: action
+    onNotify: action
+
+  resource ops = opsSnapshot(activeCompanyId, activeProjectId) as shape NdOpsSnapshot
+
+  mutation taskCreated as shape NdReply refreshes ops then handleTaskCreateReply
+  mutation taskUpdated as shape NdReply refreshes ops then handleTaskUpdateReply
+  mutation gitStaged as shape NdReply refreshes ops then handleGitStageReply
+  mutation gitCommitted as shape NdReply refreshes ops then handleGitCommitReply
+  mutation extToggled as shape NdReply refreshes ops then handleExtToggleReply
+  mutation extInstalled as shape NdReply refreshes ops then handleExtInstallReply
+  mutation routeToggled as shape NdReply refreshes ops then handleRouteToggleReply
+  mutation routePinged as shape NdReply refreshes ops then handleRoutePingReply
+  mutation tokenSaverSaved as shape NdReply refreshes ops then handleTokenSaverReply
+
+  state orgSubTab = "tasks"
+  state taskFilter = "all"
+  state taskTitle = ""
+  state taskPriority = "medium"
+  state commitMessage = ""
+  state extQuery = ""
+  state extFilter = "all"
+  state saverModeDraft = ""
+  state saverBudgetDraft = ""
+  state lastError = ""
+
+  action refreshOps
+    lastError = ""
+    refresh ops
+
+  action selectOrgSubTab(tab: string)
+    orgSubTab = tab
+
+  action selectTaskFilter(f: string)
+    taskFilter = f
+
+  action editTaskTitle(v: string)
+    taskTitle = v
+
+  action selectTaskPriority(v: string)
+    taskPriority = v
+
+  action submitTask
+    let trimmed = taskTitle.trim()
+    if trimmed != "" and not pending(taskCreated)
+      lastError = ""
+      send taskCreated = createOrgTask(activeProjectId, trimmed, taskPriority)
+
+  action setTaskStatus(taskId: string, nextStatus: string)
+    if not pending(taskUpdated)
+      lastError = ""
+      send taskUpdated = updateOrgTaskStatus(taskId, nextStatus)
+
+  action editCommitMessage(v: string)
+    commitMessage = v
+
+  action toggleStage(relativePath: string, staged: bool)
+    if not pending(gitStaged)
+      lastError = ""
+      send gitStaged = gitStagePath(relativePath, staged)
+
+  action submitCommit
+    let trimmed = commitMessage.trim()
+    if trimmed != "" and not pending(gitCommitted)
+      lastError = ""
+      send gitCommitted = gitCommitChanges(trimmed)
+
+  action editExtQuery(v: string)
+    extQuery = v
+
+  action selectExtFilter(f: string)
+    extFilter = f
+
+  action doToggleExtension(extensionId: string, enabled: bool)
+    if not pending(extToggled)
+      lastError = ""
+      send extToggled = toggleExtension(extensionId, enabled)
+
+  action doInstallExtension(extensionId: string)
+    if not pending(extInstalled)
+      lastError = ""
+      send extInstalled = installExtension(extensionId)
+
+  action doToggleProvider(providerId: string, enabled: bool)
+    if not pending(routeToggled)
+      lastError = ""
+      send routeToggled = toggleProviderRoute(providerId, enabled)
+
+  action doPingProvider(providerId: string)
+    if not pending(routePinged)
+      lastError = ""
+      send routePinged = pingProviderRoute(providerId)
+
+  action selectSaverMode(m: string)
+    saverModeDraft = m
+
+  action editSaverBudget(v: string)
+    saverBudgetDraft = v
+
+  action submitTokenSaver
+    let modeToSave = saverModeDraft != "" ? saverModeDraft : (ops.tokenSaver.mode != "" ? ops.tokenSaver.mode : "automatic")
+    let rawBudget = saverBudgetDraft.trim()
+    if rawBudget == ""
+      if not pending(tokenSaverSaved)
+        lastError = ""
+        send tokenSaverSaved = saveTokenSaver(modeToSave, ops.tokenSaver.monthlyBudgetUsd)
+    else
+      match parseNumber(rawBudget)
+        case some(n)
+          if n >= 0 and not pending(tokenSaverSaved)
+            lastError = ""
+            send tokenSaverSaved = saveTokenSaver(modeToSave, n)
+          else
+            if n < 0
+              lastError = "Monthly budget must be 0 or greater."
+        case none
+          lastError = "Enter a valid number for monthly budget."
+
+  action pingBridgeStatus(title: string, status: string, activeUrl: string)
+    let msg = activeUrl != "" ? `${title}: ${status} (${activeUrl})` : `${title}: ${status}`
+    onNotify(msg)
+
+  action handleTaskCreateReply
+    match taskCreated
+      case some(r)
+        if r.ok
+          taskTitle = ""
+          onNotify(r.detail != "" ? r.detail : "Task created.")
+        else
+          lastError = r.error != "" ? r.error : "Failed to create task."
+      case none
+        lastError = ""
+
+  action handleTaskUpdateReply
+    match taskUpdated
+      case some(r)
+        if r.ok
+          onNotify(r.detail != "" ? r.detail : "Task updated.")
+        else
+          lastError = r.error != "" ? r.error : "Failed to update task."
+      case none
+        lastError = ""
+
+  action handleGitStageReply
+    match gitStaged
+      case some(r)
+        if r.ok
+          onNotify(r.detail != "" ? r.detail : "Updated git index.")
+        else
+          lastError = r.error != "" ? r.error : "Failed to update git index."
+      case none
+        lastError = ""
+
+  action handleGitCommitReply
+    match gitCommitted
+      case some(r)
+        if r.ok
+          commitMessage = ""
+          onNotify(r.detail != "" ? r.detail : "Changes committed.")
+        else
+          lastError = r.error != "" ? r.error : "Failed to commit changes."
+      case none
+        lastError = ""
+
+  action handleExtToggleReply
+    match extToggled
+      case some(r)
+        if r.ok
+          onNotify(r.detail != "" ? r.detail : "Extension updated.")
+        else
+          lastError = r.error != "" ? r.error : "Failed to update extension."
+      case none
+        lastError = ""
+
+  action handleExtInstallReply
+    match extInstalled
+      case some(r)
+        if r.ok
+          onNotify(r.detail != "" ? r.detail : "Extension installed.")
+        else
+          lastError = r.error != "" ? r.error : "Failed to install extension."
+      case none
+        lastError = ""
+
+  action handleRouteToggleReply
+    match routeToggled
+      case some(r)
+        if r.ok
+          onNotify(r.detail != "" ? r.detail : "Provider route updated.")
+        else
+          lastError = r.error != "" ? r.error : "Failed to update provider route."
+      case none
+        lastError = ""
+
+  action handleRoutePingReply
+    match routePinged
+      case some(r)
+        if r.ok
+          onNotify(r.detail != "" ? r.detail : "Provider route reachable.")
+        else
+          lastError = r.error != "" ? r.error : "Provider ping failed."
+      case none
+        lastError = ""
+
+  action handleTokenSaverReply
+    match tokenSaverSaved
+      case some(r)
+        if r.ok
+          onNotify(r.detail != "" ? r.detail : "Token Saver settings saved.")
+        else
+          lastError = r.error != "" ? r.error : "Failed to save Token Saver settings."
+      case none
+        lastError = ""
+
+  view
+    column flex=1 min-height=0 min-width=0 background-color="surface.page" testId="ops-workspace"
+      // Top section header + sub-navigation (omitted in compact 240px Explorer git sidebar)
+      if section != "git"
+        row display="flex" align-items="center" justify-content="space-between" gap=12 flex-wrap="wrap"
+          padding="12px 16px" border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+          background-color="surface.zero"
+          column gap=2 flex=1 min-width=0
+            text sectionTitle(section) role="heading" aria-level=2 font-size="-exact-title3" font-weight=700 color="text.primary" testId="ops-section-title"
+            text sectionSubtitle(section) font-size="-exact-footnote" color="text.secondary"
+          OpsSectionNav(section=section, onSwitchView=onSwitchView)
+      else
+        row display="flex" align-items="center" justify-content="space-between" gap=6
+          padding="8px 10px" border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+          background-color="surface.zero"
+          text "Source Control" role="heading" aria-level=2 font-size="-exact-subheadline" font-weight=600 color="text.primary" testId="ops-section-title"
+          button press=refreshOps aria-label="Refresh git status" testId="ops-git-header-refresh"
+            min-width=26 min-height=26 padding="0 7px" border-radius=5 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.card" flex-shrink=0
+            image "symbol:refresh" width=12 height=12 color="text.soft"
+
+      if lastError != ""
+        row display="flex" align-items="center" justify-content="space-between" gap=8
+          padding="8px 16px" border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+          background-color="surface.card" testId="ops-error-banner"
+          text lastError font-size="-exact-footnote" color="status.danger" flex=1 min-width=0
+          button press=refreshOps aria-label="Dismiss error and refresh" testId="ops-error-refresh"
+            min-height=26 padding="0 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong" background-color="surface.zero" flex-shrink=0
+            text "Retry" font-size="-exact-caption1" color="text.primary"
+
+      scroll flex=1 min-height=0 min-width=0 padding=(section == "git" ? 10 : 16)
+        column role="tabpanel" gap=14 max-width="64rem" min-width=0
+          if section == "git"
+            GitPanel(
+              git=ops.git,
+              commitMessage=commitMessage,
+              stageBusy=pending(gitStaged),
+              commitBusy=pending(gitCommitted),
+              onEditCommitMessage=editCommitMessage,
+              onCommit=submitCommit,
+              onToggleStage=toggleStage,
+              onOpenDiff=onOpenDiff,
+              onOpenFile=onOpenFile,
+              onRefresh=refreshOps,
+            )
+          else
+            if section == "extensions"
+              ExtensionsPanel(
+                extensions=ops.extensions,
+                extQuery=extQuery,
+                extFilter=extFilter,
+                toggleBusy=pending(extToggled),
+                installBusy=pending(extInstalled),
+                onEditQuery=editExtQuery,
+                onSelectFilter=selectExtFilter,
+                onToggleExtension=doToggleExtension,
+                onInstallExtension=doInstallExtension,
+                onSwitchView=onSwitchView,
+              )
+            else
+              if section == "router"
+                RouterPanel(
+                  providers=ops.providers,
+                  tokenSaver=ops.tokenSaver,
+                  saverModeDraft=saverModeDraft,
+                  saverBudgetDraft=saverBudgetDraft,
+                  toggleBusy=pending(routeToggled),
+                  pingBusy=pending(routePinged),
+                  saveBusy=pending(tokenSaverSaved),
+                  onToggleProvider=doToggleProvider,
+                  onPingProvider=doPingProvider,
+                  onSelectSaverMode=selectSaverMode,
+                  onEditSaverBudget=editSaverBudget,
+                  onSaveTokenSaver=submitTokenSaver,
+                )
+              else
+                if section == "settings"
+                  SettingsAndBridgePanel(
+                    activeCompanyName=activeCompanyName,
+                    activeProjectName=activeProjectName,
+                    workspaceRoot=workspaceRoot,
+                    workspaceSelected=workspaceSelected,
+                    tokenSaver=ops.tokenSaver,
+                    hostBridges=ops.hostBridges,
+                    onSwitchView=onSwitchView,
+                    onPingBridge=pingBridgeStatus,
+                  )
+                else
+                  OrgPanel(
+                    org=ops.org,
+                    activeProjectName=activeProjectName,
+                    orgSubTab=orgSubTab,
+                    taskFilter=taskFilter,
+                    taskTitle=taskTitle,
+                    taskPriority=taskPriority,
+                    createBusy=pending(taskCreated),
+                    updateBusy=pending(taskUpdated),
+                    onSelectOrgSubTab=selectOrgSubTab,
+                    onSelectTaskFilter=selectTaskFilter,
+                    onEditTaskTitle=editTaskTitle,
+                    onSelectTaskPriority=selectTaskPriority,
+                    onCreateTask=submitTask,
+                    onSetTaskStatus=setTaskStatus,
+                  )

@@ -1,0 +1,28 @@
+// ND-DSH Exact Design System (light & dark tokens mirroring src/renderer/src/index.css)
+forma nd
+
+theme
+  surface.page = light-dark(#f5f5f7, #111215)
+  surface.zero = light-dark(#ffffff, #141519)
+  surface.card = light-dark(#f2f2f5, #1f2027)
+  surface.card-hover = light-dark(#e8e8ed, #282930)
+  surface.titlebar = light-dark(#f3f3f6, #1b1c22)
+  surface.sidebar = light-dark(#ececf0, #18191f)
+  surface.inset = light-dark(#e9e9ee, #0d0e11)
+  surface.selected = light-dark(#dbeafe, #163052)
+  surface.thumb = light-dark(#ffffff, #32343c)
+  surface.track = light-dark(#e4e4e8, #0f1014)
+  text.primary = light-dark(#1d1d1f, #f5f5f7)
+  text.secondary = light-dark(#52525b, #a1a1aa)
+  text.soft = light-dark(#3a3a3c, #d1d1d6)
+  text.faint = light-dark(#575760, #9ca3af)
+  text.selected = light-dark(#0055cc, #ffffff)
+  border.soft = light-dark(#e2e2e7, #27282e)
+  border.strong = light-dark(#d4d4dc, #353740)
+  accent.primary = light-dark(#005fcc, #4da3ff)
+  accent.badge = light-dark(#005fcc, #0066cc)
+  accent.on = #ffffff  scheme=fixed
+  status.success = light-dark(#15732e, #4ade80)
+  status.warning = light-dark(#9a4706, #facc15)
+  status.danger = light-dark(#c91e17, #ff6b6b)
+  status.info = light-dark(#005fcc, #64d2ff)

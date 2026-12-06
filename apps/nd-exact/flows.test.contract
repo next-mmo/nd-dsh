@@ -1,0 +1,448 @@
+// Comprehensive End-to-End Flow Tests for ND-DSH Exact (`apps/nd-exact/flows.test.contract`).
+// Owned by @exact-tests.
+// Covers navigation, personal/design/QA views, company/project/workspace lifecycle,
+// explorer & file viewer, chat sessions/composer/models/skills/split/diff review,
+// org tasks & agents, git staging/commit, extensions catalog, router/token saver,
+// and settings/host bridges.
+
+size 1280x900
+
+test "personal quick note, design bridge, and QA suite selection"
+  clock data
+  tap "nav-home"
+  clock settle
+  expect tree has "view-home"
+  expect disabled "save-personal-note-btn"
+  type "personal-note-input" "Verify nd-core msgpack bounds"
+  expect enabled "save-personal-note-btn"
+  tap "save-personal-note-btn"
+  expect tree has "status-banner"
+  expect text "status-banner" == "Saved personal note: Verify nd-core msgpack boundsDismiss"
+  tap "dismiss-status-btn"
+  expect tree missing "status-banner"
+
+  tap "nav-design"
+  clock settle
+  expect tree has "view-design"
+  tap "design-bridge-settings-btn"
+  clock settle
+  expect tree has "view-settings"
+
+  tap "nav-qa"
+  clock settle
+  expect tree has "view-qa"
+  tap "qa-suite-typecheck"
+  expect text "status-banner" == "Selected QA suite: typecheckDismiss"
+  tap "qa-suite-e2e"
+  expect text "status-banner" == "Selected QA suite: e2eDismiss"
+  expect no failures
+
+test "general profile redirects QA to agent browser pane and coding restores files"
+  clock data
+  tap "nav-qa"
+  clock settle
+  expect tree has "view-qa"
+  tap "profile-general"
+  clock data
+  expect tree missing "nav-qa"
+  expect tree has "agent-browser-bridge"
+  tap "browser-open-settings-btn"
+  clock settle
+  expect tree has "view-settings"
+  tap "profile-coding"
+  clock data
+  expect tree has "nav-qa"
+  tap "nav-agent"
+  clock settle
+  expect tree has "file-viewer-pane"
+  expect no failures
+
+test "company create, switch, and remove lifecycle with modal validation"
+  clock data
+  tap "new-company-btn"
+  clock settle
+  expect disabled "submit-create-company-btn"
+  type "create-company-name" "Acme AI"
+  expect disabled "submit-create-company-btn"
+  type "create-company-mission" "Ship deterministic local-first agents"
+  expect enabled "submit-create-company-btn"
+  tap "submit-create-company-btn"
+  clock data
+  clock settle
+  expect tree has "status-banner"
+  tap "nav-company"
+  clock data
+  expect text "ops-org-company" == "Acme AI"
+
+  tap "remove-company-btn"
+  clock settle
+  tap "cancel-remove-company-btn"
+  clock settle
+  expect text "ops-org-company" == "Acme AI"
+
+  tap "remove-company-btn"
+  clock settle
+  tap "confirm-remove-company-btn"
+  clock data
+  clock settle
+  expect text "ops-org-company" == "ND Labs"
+
+  type "company-select" "co-studio"
+  clock data
+  expect text "ops-org-company" == "Freeform Studio"
+  type "company-select" "co-nd"
+  clock data
+  expect text "ops-org-company" == "ND Labs"
+  expect no failures
+
+test "workspace sidebar, saved workspaces, explorer navigation, search, and file tabs"
+  clock data
+  tap "toggle-workspace-sidebar"
+  clock settle
+  expect tree has "workspace-sidebar"
+  tap "workspace-item-ws-nd-exact"
+  clock data
+  expect tree has "status-banner"
+  tap "sidebar-project-personal"
+  clock data
+  tap "sidebar-project-proj-nd-dsh"
+  clock data
+
+  tap "explorer-dir-crates"
+  clock data
+  expect tree has "explorer-up-btn"
+  expect tree has "explorer-dir-nd-runtime"
+  tap "explorer-dir-nd-runtime"
+  clock data
+  tap "explorer-dir-src"
+  clock data
+  tap "explorer-file-workspace.rs"
+  clock data
+  expect tree has "file-tab-workspace.rs"
+  expect text "active-file-path" == "crates/nd-runtime/src/workspace.rs"
+  tap "ask-agent-file-btn"
+  expect tree has "status-banner"
+
+  tap "explorer-up-btn"
+  clock data
+  tap "explorer-up-btn"
+  clock data
+  tap "explorer-up-btn"
+  clock data
+  tap "explorer-file-AGENTS.md"
+  clock data
+  expect tree has "file-tab-AGENTS.md"
+  expect text "active-file-path" == "AGENTS.md"
+
+  tap "file-tab-workspace.rs"
+  expect text "active-file-path" == "crates/nd-runtime/src/workspace.rs"
+  tap "close-tab-workspace.rs"
+  expect tree missing "file-tab-workspace.rs"
+  expect text "active-file-path" == "AGENTS.md"
+  tap "close-tab-AGENTS.md"
+  expect tree missing "file-tab-AGENTS.md"
+
+  tap "explorer-tab-search"
+  clock settle
+  type "explorer-search-input" "token-saver"
+  clock data
+  expect tree has "search-result-token-saver.ts"
+  tap "search-result-token-saver.ts"
+  clock data
+  expect text "active-file-path" == "src/shared/token-saver.ts"
+
+  tap "explorer-tab-files"
+  clock settle
+  tap "explorer-refresh-btn"
+  clock data
+  expect no failures
+
+test "chat composer send, quote reply, skills popover, plan mode, model selector, and context"
+  clock data
+  expect text "active-thread-title" == "Sidecar & Exact Data Seam"
+  expect tree has "msg-user-msg-1"
+  expect tree has "msg-tool-msg-2"
+  expect tree has "msg-assistant-msg-3"
+  expect disabled "chat-send"
+
+  tap "composer-skills-btn"
+  expect tree has "composer-skills-popover"
+  tap "skill-preset-plan"
+  expect focused "chat-composer"
+  expect enabled "chat-send"
+  expect tree has "composer-skills-popover"
+  type "chat-composer" "Plan path confinement audit"
+  expect tree missing "composer-skills-popover"
+
+  tap "plan-mode-toggle"
+  expect tree has "plan-mode-banner"
+  type "composer-permission-select" "read-only"
+  type "composer-engine-select" "codex-cli"
+  expect text "header-engine-model-chip" == "Codex CLI · DeepSeek R1 (Reasoner)"
+
+  tap "composer-model-btn"
+  expect tree has "model-selector-panel"
+  tap "effort-high"
+  type "model-search-input" "qwen"
+  expect disabled "model-option-qwen3-coder-480b"
+  type "model-search-input" "claude"
+  expect tree has "model-option-claude-sonnet-4"
+  expect tree missing "model-option-deepseek-chat"
+  tap "model-option-claude-sonnet-4"
+  clock data
+  expect tree missing "model-selector-panel"
+  expect text "composer-model-btn" == "Claude Sonnet 4 · high"
+
+  tap "composer-context-btn"
+  expect tree has "composer-context-popover"
+  tap "composer-context-btn"
+  expect tree missing "composer-context-popover"
+
+  type "chat-composer" "Audit path confinement boundaries"
+  tap "chat-send"
+  clock data
+  expect disabled "chat-send"
+  expect tree has "msg-user-msg-101"
+  expect tree has "msg-assistant-msg-102"
+  expect text "composer-context-btn" == "Context (5)"
+
+  tap "msg-quote-msg-3"
+  expect focused "chat-composer"
+  expect enabled "chat-send"
+  expect no failures
+
+test "chat session creation, engine menu, filtering, archive toggle, and split monitor"
+  clock data
+  expect text "sessions-count" == "1"
+  tap "chat-new-session"
+  clock data
+  expect text "sessions-count" == "2"
+  expect tree has "starter-chip-1"
+  tap "starter-chip-1"
+  expect focused "chat-composer"
+
+  tap "chat-new-engine-menu-btn"
+  clock settle
+  tap "new-engine-codex-cli"
+  clock data
+  expect text "sessions-count" == "3"
+  expect text "active-thread-title" == "New Codex CLI chat"
+
+  type "chat-session-search" "Codex"
+  expect text "sessions-count" == "1"
+  expect tree has "session-row-sess-102"
+  expect tree missing "session-row-sess-nd-arch"
+  type "chat-session-search" ""
+  expect text "sessions-count" == "3"
+
+  tap "chat-toggle-split"
+  expect tree has "chat-split-pane"
+  type "split-session-select" "sess-nd-arch"
+  tap "split-focus-session"
+  clock data
+  expect text "active-thread-title" == "Sidecar & Exact Data Seam"
+  tap "chat-toggle-split"
+  expect tree missing "chat-split-pane"
+
+  tap "session-archive-sess-102"
+  clock data
+  expect tree missing "session-row-sess-102"
+  tap "chat-toggle-archived"
+  expect tree has "session-row-sess-102"
+  expect tree missing "session-row-sess-nd-arch"
+  tap "session-archive-sess-102"
+  clock data
+  tap "chat-toggle-archived"
+  expect tree has "session-row-sess-102"
+  expect no failures
+
+test "chat diff review pane modes, inline review comments, send feedback, and open file"
+  clock data
+  tap "chat-toggle-diff"
+  expect tree has "diff-review-panel"
+  type "diff-path-input" "crates/nd-router/src/catalog.rs"
+  tap "diff-load-btn"
+  clock data
+  expect tree has "diff-comment-btn-add--9"
+
+  tap "diff-mode-split"
+  tap "diff-mode-unified"
+  tap "diff-toggle-staged"
+  clock data
+  tap "diff-toggle-staged"
+  clock data
+
+  tap "diff-comment-btn-add--9"
+  expect tree has "diff-inline-comment-composer"
+  expect disabled "diff-comment-add"
+  type "diff-comment-input" "Verify protocol constant"
+  expect enabled "diff-comment-add"
+  tap "diff-comment-add"
+  expect tree has "diff-comments-list"
+  expect tree has "diff-comment-c-1"
+  tap "diff-send-feedback"
+  expect focused "chat-composer"
+  tap "diff-comment-delete-c-1"
+  expect tree missing "diff-comments-list"
+
+  tap "diff-open-file"
+  clock data
+  expect text "active-file-path" == "crates/nd-router/src/catalog.rs"
+  tap "diff-close"
+  expect tree missing "diff-review-panel"
+  expect no failures
+
+test "organization tasks status transitions, filtering, creation, and agents roster"
+  clock data
+  tap "needs-you-badge"
+  clock settle
+  expect tree has "view-company"
+  expect tree has "ops-org-view"
+  expect text "ops-org-company" == "ND Labs"
+  expect text "ops-org-runs" == "2"
+  expect text "ops-org-completed" == "0"
+
+  tap "ops-task-start-task-104"
+  clock data
+  tap "ops-task-complete-task-104"
+  clock data
+  expect text "ops-org-completed" == "1"
+
+  tap "ops-task-filter-completed"
+  expect tree has "ops-task-task-104"
+  expect tree missing "ops-task-task-101"
+  tap "ops-task-filter-all"
+  expect tree has "ops-task-task-101"
+
+  expect disabled "ops-task-create"
+  type "ops-task-title" "Audit Exact end-to-end coverage"
+  type "ops-task-priority" "high"
+  expect enabled "ops-task-create"
+  tap "ops-task-create"
+  clock data
+  expect text "ops-task-title" == ""
+
+  tap "ops-org-tab-agents"
+  expect tree has "ops-org-agents-panel"
+  expect tree has "ops-agent-agent-arch"
+  tap "ops-org-tab-tasks"
+  expect tree has "ops-org-tasks-panel"
+  expect no failures
+
+test "source control diff, open file, stage, unstage, and commit"
+  clock data
+  tap "explorer-tab-git"
+  clock settle
+  expect tree has "ops-git-view"
+  expect tree has "ops-git-staged-crates/nd-runtime/src/workspace.rs"
+  expect tree has "ops-git-unstaged-crates/nd-router/src/catalog.rs"
+
+  tap "ops-git-diff-u-crates/nd-router/src/catalog.rs"
+  clock data
+  expect tree has "diff-review-panel"
+  tap "diff-close"
+
+  tap "ops-git-open-u-src/shared/token-saver.ts"
+  clock data
+  expect text "active-file-path" == "src/shared/token-saver.ts"
+
+  tap "ops-git-stage-crates/nd-router/src/catalog.rs"
+  clock data
+  expect tree has "ops-git-staged-crates/nd-router/src/catalog.rs"
+  expect tree missing "ops-git-unstaged-crates/nd-router/src/catalog.rs"
+
+  tap "ops-git-unstage-apps/nd-exact/shapes.contract"
+  clock data
+  expect tree has "ops-git-unstaged-apps/nd-exact/shapes.contract"
+
+  expect disabled "ops-git-commit-btn"
+  type "ops-git-commit-input" "feat(nd-exact): verify git staging flow"
+  expect enabled "ops-git-commit-btn"
+  tap "ops-git-commit-btn"
+  clock data
+  expect text "ops-git-commit-input" == ""
+  expect tree missing "ops-git-staged-crates/nd-runtime/src/workspace.rs"
+  expect tree missing "ops-git-staged-crates/nd-router/src/catalog.rs"
+  expect tree has "ops-git-unstaged-src/shared/token-saver.ts"
+  expect no failures
+
+test "extensions catalog filter, search, install, toggle, and webview bridge link"
+  clock data
+  tap "nav-extensions"
+  clock settle
+  expect tree has "view-extensions"
+  expect tree has "ops-ext-view"
+
+  tap "ops-ext-filter-installed"
+  expect tree has "ops-ext-nd.daily-essentials"
+  expect tree missing "ops-ext-nd.openspec-hub"
+
+  tap "ops-ext-filter-discover"
+  expect tree has "ops-ext-nd.openspec-hub"
+  expect tree missing "ops-ext-nd.daily-essentials"
+
+  tap "ops-ext-filter-all"
+  type "ops-ext-search" "openspec"
+  expect tree has "ops-ext-nd.openspec-hub"
+  expect tree missing "ops-ext-nd.daily-essentials"
+
+  tap "ops-ext-install-nd.openspec-hub"
+  clock data
+  expect tree missing "ops-ext-install-nd.openspec-hub"
+  expect tree has "ops-ext-toggle-nd.openspec-hub"
+
+  type "ops-ext-search" ""
+  tap "ops-ext-toggle-nd.wallpaper-manager"
+  clock data
+  tap "ops-ext-toggle-nd.daily-essentials"
+  clock data
+  tap "ops-ext-bridge-nd.wallpaper-manager"
+  clock settle
+  expect tree has "view-settings"
+  expect no failures
+
+test "router token saver, provider routes, and settings host bridges"
+  clock data
+  tap "nav-router"
+  clock settle
+  expect tree has "view-router"
+  expect tree has "ops-router-view"
+  expect text "ops-saver-tokens" == "412500"
+  expect text "ops-saver-usd" == "$14.80"
+  expect text "ops-saver-cache" == "68%"
+
+  tap "ops-saver-mode-advanced"
+  type "ops-saver-budget" "40"
+  tap "ops-saver-save"
+  clock data
+  expect tree has "status-banner"
+
+  type "ops-saver-budget" "invalid-num"
+  tap "ops-saver-save"
+  expect tree has "ops-error-banner"
+  expect text "ops-error-banner" == "Enter a valid number for monthly budget.Retry"
+  tap "ops-error-refresh"
+  clock data
+  expect tree missing "ops-error-banner"
+
+  tap "ops-provider-ping-prov-deepseek"
+  clock data
+  tap "ops-provider-toggle-prov-ovh"
+  clock data
+  tap "ops-provider-ping-prov-ovh"
+  clock data
+
+  tap "nav-settings"
+  clock settle
+  expect tree has "view-settings"
+  expect tree has "ops-settings-view"
+  expect tree has "ops-bridge-bridge-browser"
+  expect tree has "ops-bridge-bridge-pencil"
+  expect tree has "ops-bridge-bridge-harness"
+  expect tree has "ops-bridge-bridge-nd-core"
+  tap "ops-bridge-check-bridge-pencil"
+  expect text "status-banner" == "ND Pencil Freeform Surface (.op): host-bridged (http://127.0.0.1:4173/nd-pencil)Dismiss"
+  tap "ops-open-router-btn"
+  clock settle
+  expect tree has "view-router"
+  expect no failures

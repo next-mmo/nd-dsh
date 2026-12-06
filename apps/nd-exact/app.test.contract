@@ -1,0 +1,72 @@
+// Shell, Navigation, Explorer, Theme, and Integration Tests for ND-DSH Exact.
+// Owned by @exact-ui-shell.
+
+test "shell boots on agent view with explorer and chat"
+  clock data
+  expect tree has "root"
+  expect tree has "view-agent"
+  expect tree has "explorer-panel"
+  expect tree has "file-viewer-pane"
+
+test "navigation switches across views and hides QA in general profile"
+  clock data
+  expect tree has "nav-qa"
+  tap "nav-company"
+  clock settle
+  expect tree has "view-company"
+  tap "nav-home"
+  clock settle
+  expect tree has "view-home"
+  tap "nav-design"
+  clock settle
+  expect tree has "view-design"
+  tap "nav-extensions"
+  clock settle
+  expect tree has "view-extensions"
+  tap "nav-router"
+  clock settle
+  expect tree has "view-router"
+  tap "nav-settings"
+  clock settle
+  expect tree has "view-settings"
+  tap "profile-general"
+  clock data
+  expect tree missing "nav-qa"
+  tap "profile-coding"
+  clock data
+  expect tree has "nav-qa"
+
+test "coding surface toggles between ND workbench and DSH"
+  clock data
+  tap "surface-dsh"
+  clock data
+  expect tree has "dsh-coding-surface"
+  tap "return-workbench-btn"
+  clock data
+  expect tree has "view-agent"
+
+test "workspace sidebar drawer toggles and explorer tabs switch"
+  clock data
+  expect tree missing "workspace-sidebar"
+  tap "toggle-workspace-sidebar"
+  clock settle
+  expect tree has "workspace-sidebar"
+  tap "explorer-tab-search"
+  clock settle
+  expect tree has "explorer-search-input"
+  type "explorer-search-input" "App"
+  clock data
+  tap "explorer-tab-git"
+  clock settle
+  tap "explorer-tab-files"
+  clock settle
+  expect tree has "explorer-refresh-btn"
+
+test "theme selector switches light and dark modes"
+  clock data
+  type "theme-select" "light"
+  clock data
+  type "theme-select" "dark"
+  clock data
+  type "theme-select" "system"
+  clock data

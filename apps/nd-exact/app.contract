@@ -1,0 +1,506 @@
+// ND-DSH Exact Root Application (`apps/nd-exact/app.contract`)
+// Owned by @exact-ui-shell.
+
+use EmptyState, Badge from "exact:content"
+use NdViewport, NdReply, NdCompany, NdProject, NdWorkspace, NdWorkspaceEntry, NdWorkspaceFile, NdHarnessStatus, NdShellSnapshot from "./shapes.contract"
+use ShellHeader, WorkspaceSidebar, ExplorerPanel, FileViewerPane from "./shell.contract"
+use ChatWorkspace from "./chat.contract"
+use OpsWorkspace from "./ops.contract"
+
+routes nav
+  agent "/"
+  home "/home"
+  company "/company"
+  design "/design"
+  qa "/qa"
+  extensions "/extensions"
+  router "/router"
+  settings "/settings"
+
+component NdExact
+  state sessionsCollapsed = false
+  state workspaceCollapsed = false
+  state sidebarDrawerOpen = false
+  state agentPane = "files"
+  state explorerTab = "files"
+  state explorerDir = "."
+  state searchQuery = ""
+  state openPaths: string[] = []
+  state selectedFilePath = ""
+  state requestedDiffPath = ""
+  state requestedDiffStaged = false
+  state companyDraftName = ""
+  state companyDraftMission = ""
+  state statusMessage = ""
+  state personalNoteDraft = ""
+  state qaSelectedSuite = "unit"
+
+  resource viewport = exactViewport() as shape NdViewport
+  resource shell = shellSnapshot() as shape NdShellSnapshot else empty()
+  resource entries = workspaceEntries(explorerDir) as shape NdWorkspaceEntry[] else empty()
+  resource searchEntries = workspaceSearch(searchQuery) when (explorerTab == "search" and searchQuery.trim() != "") as shape NdWorkspaceEntry[] else empty()
+  resource activeFile = readWorkspaceFile(selectedFilePath) when selectedFilePath != "" as shape NdWorkspaceFile else empty()
+
+  mutation shellSaved as shape NdReply refreshes shell, entries
+
+  derive activeView = top(nav).name
+  derive isCompact = viewport.width > 0 and viewport.width < 760
+  derive isMedium = viewport.width > 0 and viewport.width < 1120
+  derive activeCompany = first(shell.companies.filter(c => c.id == shell.activeCompanyId))
+  derive activeCompanyName = match activeCompany { case some(c) => c.name, case none => "" }
+  derive activeProjectName = shell.activeProjectId == "__personal__" ? "Personal" : match first(shell.projects.filter(p => p.id == shell.activeProjectId)) { case some(p) => p.name, case none => "No project" }
+  derive isFullWidthView = activeView == "extensions" or activeView == "router" or activeView == "settings"
+  derive isDshSurface = shell.workspaceProfile == "coding" and shell.codingSurface == "dsh"
+  derive createCompanyInvalid = companyDraftName.trim() == "" or companyDraftMission.trim() == ""
+
+  action follow(url: string)
+    nav = go(nav, url)
+
+  action selectView(viewName: string)
+    if shell.codingSurface == "dsh"
+      send shellSaved = setCodingSurface("workbench")
+    if viewName == "home"
+      nav = replace(nav, path("home"))
+    else if viewName == "company"
+      nav = replace(nav, path("company"))
+    else if viewName == "agent"
+      nav = replace(nav, path("agent"))
+    else if viewName == "design"
+      nav = replace(nav, path("design"))
+    else if viewName == "qa"
+      nav = replace(nav, path("qa"))
+    else if viewName == "extensions"
+      nav = replace(nav, path("extensions"))
+    else if viewName == "router"
+      nav = replace(nav, path("router"))
+    else
+      nav = replace(nav, path("settings"))
+
+  action toggleSessions
+    sessionsCollapsed = not sessionsCollapsed
+
+  action toggleWorkspace
+    workspaceCollapsed = not workspaceCollapsed
+
+  action toggleSidebarDrawer
+    sidebarDrawerOpen = not sidebarDrawerOpen
+
+  action selectProfile(profile: string)
+    send shellSaved = setWorkspaceProfile(profile)
+    if profile == "general" and activeView == "qa"
+      nav = replace(nav, path("agent"))
+    if profile == "general"
+      agentPane = "browser"
+    else
+      agentPane = "files"
+
+  action selectSurface(surface: string)
+    send shellSaved = setCodingSurface(surface)
+
+  action selectTheme(mode: string)
+    setScheme(mode)
+    send shellSaved = setThemeMode(mode)
+
+  action switchCompany(companyId: string)
+    if companyId != ""
+      send shellSaved = switchCompany(companyId)
+      explorerDir = "."
+      openPaths = []
+      selectedFilePath = ""
+
+  action openCreateCompany
+    companyDraftName = ""
+    companyDraftMission = ""
+    showModal("create-company-dialog")
+
+  action editCompanyName(v: string)
+    companyDraftName = v
+
+  action editCompanyMission(v: string)
+    companyDraftMission = v
+
+  action submitCreateCompany
+    if not createCompanyInvalid
+      send shellSaved = createCompany(companyDraftName.trim(), companyDraftMission.trim())
+      close("create-company-dialog")
+      statusMessage = `Created company ${companyDraftName.trim()}.`
+
+  action openRemoveCompany
+    if shell.activeCompanyId != ""
+      showModal("remove-company-dialog")
+
+  action confirmRemoveCompany
+    if shell.activeCompanyId != ""
+      send shellSaved = removeCompany(shell.activeCompanyId)
+      statusMessage = "Company removed from ND."
+
+  action switchProject(projectId: string)
+    if projectId != ""
+      send shellSaved = switchProject(projectId)
+      explorerDir = "."
+      openPaths = []
+      selectedFilePath = ""
+
+  action openSavedWorkspace(workspaceId: string)
+    if workspaceId != ""
+      send shellSaved = openSavedWorkspace(workspaceId)
+      explorerDir = "."
+      openPaths = []
+      selectedFilePath = ""
+      statusMessage = "Workspace opened."
+
+  action manageOrg
+    selectView("company")
+
+  action setAgentPane(pane: string)
+    agentPane = pane
+
+  action setExplorerTab(tab: string)
+    explorerTab = tab
+
+  action navigateExplorerDir(dir: string)
+    explorerDir = dir == "" ? "." : dir
+    explorerTab = "files"
+
+  action refreshExplorer
+    refresh entries
+
+  action setSearchQuery(q: string)
+    searchQuery = q
+
+  action openFile(relativePath: string)
+    if relativePath != ""
+      if not openPaths.includes(relativePath)
+        openPaths = openPaths.concat([relativePath])
+      selectedFilePath = relativePath
+      requestedDiffPath = ""
+      agentPane = "files"
+      if activeView != "agent"
+        selectView("agent")
+
+  action selectFileTab(relativePath: string)
+    selectedFilePath = relativePath
+    requestedDiffPath = ""
+
+  action closeFileTab(relativePath: string)
+    let remaining = openPaths.filter(p => p != relativePath)
+    openPaths = remaining
+    if selectedFilePath == relativePath
+      selectedFilePath = match remaining.at(-1) { case some(p) => p, case none => "" }
+
+  action openDiff(relativePath: string, staged: bool)
+    requestedDiffPath = relativePath
+    requestedDiffStaged = staged
+    if activeView != "agent"
+      selectView("agent")
+
+  action clearDiff
+    requestedDiffPath = ""
+
+  action askAgentAboutFile(relativePath: string)
+    statusMessage = `Prepared agent context for ${relativePath}.`
+
+  action editPersonalNote(v: string)
+    personalNoteDraft = v
+
+  action savePersonalNote
+    if personalNoteDraft.trim() != ""
+      statusMessage = `Saved personal note: ${personalNoteDraft.trim()}`
+      personalNoteDraft = ""
+
+  action selectQaSuite(suiteId: string)
+    qaSelectedSuite = suiteId
+    statusMessage = `Selected QA suite: ${suiteId}`
+
+  action notify(msg: string)
+    statusMessage = msg
+
+  action clearStatus
+    statusMessage = ""
+
+  view
+    main testId="root" navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+      display="flex" flex-direction="column" background-color="surface.page" color="text.primary"
+      ShellHeader(
+        workspaceProfile=shell.workspaceProfile,
+        codingSurface=shell.codingSurface,
+        activeView=activeView,
+        themeMode=shell.themeMode,
+        sessionsCollapsed=sessionsCollapsed,
+        workspaceCollapsed=workspaceCollapsed,
+        sidebarDrawerOpen=sidebarDrawerOpen,
+        needsYouCount=shell.needsYouCount,
+        activeCompanyId=shell.activeCompanyId,
+        activeProjectId=shell.activeProjectId,
+        workspace=shell.workspace,
+        companies=shell.companies,
+        projects=shell.projects,
+        harness=shell.harness,
+        onToggleSessions=toggleSessions,
+        onToggleWorkspace=toggleWorkspace,
+        onToggleSidebarDrawer=toggleSidebarDrawer,
+        onSelectProfile=selectProfile,
+        onSelectSurface=selectSurface,
+        onSelectView=selectView,
+        onSelectTheme=selectTheme,
+        onSwitchCompany=switchCompany,
+        onOpenCreateCompany=openCreateCompany,
+        onOpenRemoveCompany=openRemoveCompany,
+        onSwitchProject=switchProject,
+        onManageOrg=manageOrg
+      )
+
+      if statusMessage != ""
+        row role="status" testId="status-banner" display="flex" align-items="center" justify-content="space-between"
+          padding="6px 14px" background-color="surface.card" gap=8
+          border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+          text statusMessage font-size="0.75rem" color="text.primary" min-width=0 flex=1
+          button press=clearStatus aria-label="Dismiss status" testId="dismiss-status-btn"
+            min-height=24 padding="2px 8px" border-radius=6 background-color="surface.thumb" flex-shrink=0
+            text "Dismiss" font-size="0.6875rem" color="text.secondary"
+
+      row flex=1 min-height=0 min-width=0 display="flex" flex-direction=(isCompact ? "column" : "row")
+        overflow=(isCompact ? "auto" : "hidden") background-color="surface.zero"
+        if isDshSurface
+          column flex=1 min-width=0 min-height=0 padding=24 gap=16 align-items="center" justify-content="center" testId="dsh-coding-surface"
+            column max-width="34rem" width="100%" box-sizing="border-box" padding=20 gap=12 border-radius=12
+              border-width=1 border-style="solid" border-color="border.soft" background-color="surface.card"
+              row display="flex" align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                text "ND Harness (DSH) Coding Surface" role="heading" aria-level=2 font-size="1rem" font-weight=700
+                Badge(label=shell.harness.state, tint=some("accent.badge"))
+              text `Runtime: ${shell.harness.runtimeVersion} · Provider: ${shell.harness.provider} · Model: ${shell.harness.model}` font-size="0.78125rem" color="text.secondary"
+              text `Active workspace: ${shell.workspace.root}` font-size="0.75rem" color="text.faint"
+              row display="flex" gap=8
+                button press=selectSurface("workbench") buttonStyle="filled" testId="return-workbench-btn"
+                  text "Switch to ND Workbench"
+
+        else
+          if sidebarDrawerOpen
+            WorkspaceSidebar(
+              savedWorkspaces=shell.savedWorkspaces,
+              activeWorkspaceRoot=shell.workspace.root,
+              projects=shell.projects,
+              activeProjectId=shell.activeProjectId,
+              onOpenSavedWorkspace=openSavedWorkspace,
+              onSelectProject=switchProject
+            )
+
+          if isFullWidthView
+            column flex=1 min-width=0 min-height=0 overflow="hidden" testId=`view-${activeView}`
+              OpsWorkspace(
+                section=activeView,
+                activeCompanyId=shell.activeCompanyId,
+                activeCompanyName=activeCompanyName,
+                activeProjectId=shell.activeProjectId,
+                activeProjectName=activeProjectName,
+                workspaceRoot=shell.workspace.root,
+                workspaceSelected=shell.workspace.selectedByUser,
+                onOpenFile=openFile,
+                onOpenDiff=openDiff,
+                onSwitchView=selectView,
+                onNotify=notify
+              )
+          else
+            row flex=1 min-width=0 min-height=0 display="flex" flex-direction=(isCompact ? "column" : "row")
+              overflow=(isCompact ? "visible" : "hidden")
+              // Left column (top on mobile): ChatWorkspace
+              column flex=(isCompact ? 0 : isMedium ? 1.4 : 1.15)
+                height=(isCompact ? "28rem" : "auto") min-width=0 min-height=(isCompact ? "22rem" : "0")
+                overflow="hidden"
+                border-right-width=(isCompact ? 0 : 1) border-right-style="solid" border-right-color="border.soft"
+                border-bottom-width=(isCompact ? 1 : 0) border-bottom-style="solid" border-bottom-color="border.soft"
+                ChatWorkspace(
+                  workspaceRoot=shell.workspace.root,
+                  workspaceName=shell.workspace.name,
+                  workspaceSelected=shell.workspace.selectedByUser,
+                  workspaceProfile=shell.workspaceProfile,
+                  activeProjectId=shell.activeProjectId,
+                  activeProjectName=activeProjectName,
+                  sessionsCollapsed=(sessionsCollapsed or isCompact),
+                  harnessState=shell.harness.state,
+                  harnessModel=shell.harness.model,
+                  requestedDiffPath=requestedDiffPath,
+                  requestedDiffStaged=requestedDiffStaged,
+                  onOpenFile=openFile,
+                  onClearDiff=clearDiff,
+                  onNotify=notify
+                )
+
+              // Right column (bottom on mobile): active product view
+              if not (activeView == "agent" and workspaceCollapsed)
+                column flex=(isCompact ? 0 : 1) min-width=0 min-height=(isCompact ? "24rem" : "0")
+                  overflow="hidden" background-color="surface.zero"
+                  if activeView == "agent"
+                    column flex=1 min-height=0 display="flex" flex-direction="column" testId="view-agent"
+                      row display="flex" align-items="center" justify-content="space-between" min-height=38 padding="4px 10px" gap=8
+                        border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+                        background-color="surface.sidebar"
+                        row role="tablist" aria-label="Agent workspace panes" display="flex" align-items="center" gap=2 padding=2 flex-shrink=0
+                          border-radius=8 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.track"
+                          button role="tab" aria-selected=(agentPane == "files") press=setAgentPane("files") testId="agent-pane-files"
+                            min-height=26 padding="2px 10px" border-radius=6 border-width=1 border-style="solid"
+                            border-color=(agentPane == "files" ? "border.strong" : "transparent")
+                            background-color=(agentPane == "files" ? "surface.thumb" : "transparent")
+                            color=(agentPane == "files" ? "text.primary" : "text.secondary")
+                            text (shell.workspaceProfile == "general" ? "Files & Notes" : "Files") font-size="0.75rem" font-weight=500
+                          button role="tab" aria-selected=(agentPane == "browser") press=setAgentPane("browser") testId="agent-pane-browser"
+                            min-height=26 padding="2px 10px" border-radius=6 border-width=1 border-style="solid"
+                            border-color=(agentPane == "browser" ? "border.strong" : "transparent")
+                            background-color=(agentPane == "browser" ? "surface.thumb" : "transparent")
+                            color=(agentPane == "browser" ? "text.primary" : "text.secondary")
+                            text "Browser" font-size="0.75rem" font-weight=500
+                        text (shell.workspace.selectedByUser ? shell.workspace.root : "No workspace selected") font-size="0.6875rem" color="text.faint" line-clamp=1
+
+                      if agentPane == "files"
+                        row flex=1 min-height=0 min-width=0 display="flex" flex-direction=(isCompact ? "column" : "row") overflow="hidden"
+                          FileViewerPane(
+                            openPaths=openPaths,
+                            selectedPath=selectedFilePath,
+                            activeFile=activeFile,
+                            filePending=pending(activeFile),
+                            onSelectTab=selectFileTab,
+                            onCloseTab=closeFileTab,
+                            onAskAgentAboutFile=askAgentAboutFile
+                          )
+                          column width=(isCompact ? "100%" : isMedium ? "13rem" : "15rem")
+                            min-width=(isCompact ? "0" : "11rem") min-height=(isCompact ? "16rem" : "0")
+                            border-left-width=(isCompact ? 0 : 1) border-left-style="solid" border-left-color="border.soft"
+                            border-top-width=(isCompact ? 1 : 0) border-top-style="solid" border-top-color="border.soft"
+                            ExplorerPanel(
+                              workspace=shell.workspace,
+                              activeTab=explorerTab,
+                              entries=entries,
+                              currentDir=explorerDir,
+                              searchQuery=searchQuery,
+                              searchResults=searchEntries,
+                              searching=pending(searchEntries),
+                              selectedPath=selectedFilePath,
+                              onSelectTab=setExplorerTab,
+                              onNavigateDir=navigateExplorerDir,
+                              onOpenFile=openFile,
+                              onRefreshFiles=refreshExplorer,
+                              onSearchInput=setSearchQuery
+                            )
+                              OpsWorkspace(
+                                section="git",
+                                activeCompanyId=shell.activeCompanyId,
+                                activeCompanyName=activeCompanyName,
+                                activeProjectId=shell.activeProjectId,
+                                activeProjectName=activeProjectName,
+                                workspaceRoot=shell.workspace.root,
+                                workspaceSelected=shell.workspace.selectedByUser,
+                                onOpenFile=openFile,
+                                onOpenDiff=openDiff,
+                                onSwitchView=selectView,
+                                onNotify=notify
+                              )
+                      else
+                        column flex=1 min-height=0 padding=20 gap=12 testId="agent-browser-bridge"
+                          row display="flex" align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                            text "Embedded Browser Surface" role="heading" aria-level=2 font-size="0.9375rem" font-weight=700
+                            button press=selectView("settings") testId="browser-open-settings-btn"
+                              min-height=26 padding="2px 10px" border-radius=7 border-width=1 border-style="solid"
+                              border-color="border.soft" background-color="surface.card" color="text.primary"
+                              text "Browser Settings" font-size="0.75rem"
+                          text "Live WebContentsView and loopback CDP sessions run inside the Electron desktop host. Configure browser profiles and inspect bridge status in Settings." font-size="0.78125rem" color="text.secondary"
+
+                  else if activeView == "home"
+                    scroll flex=1 min-height=0 padding=20 testId="view-home"
+                      column gap=16 max-width="45rem"
+                        row display="flex" align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                          column gap=2
+                            text "Personal Space" role="heading" aria-level=2 font-size="1.125rem" font-weight=700
+                            text "Everyday notes, quick captures, and personal web bookmarks" font-size="0.75rem" color="text.secondary"
+                          Badge(label=activeProjectName, tint=some("accent.badge"))
+                        column padding=14 gap=10 border-radius=12 border-width=1 border-style="solid"
+                          border-color="border.soft" background-color="surface.card"
+                          text "Quick Note" font-size="0.75rem" font-weight=600 color="text.soft"
+                          row display="flex" gap=8 flex-wrap="wrap"
+                            input value=personalNoteDraft input=editPersonalNote placeholder="Jot down a thought or task..."
+                              aria-label="Quick personal note" testId="personal-note-input"
+                              flex=1 min-width="10rem" height=32 padding="0 10px" border-radius=8 border-width=1 border-style="solid"
+                              border-color="border.strong" background-color="surface.inset" color="text.primary"
+                            button press=savePersonalNote disabled=(personalNoteDraft.trim() == "") buttonStyle="filled" testId="save-personal-note-btn"
+                              text "Save Note"
+
+                  else if activeView == "company"
+                    column flex=1 min-height=0 overflow="hidden" testId="view-company"
+                      OpsWorkspace(
+                        section="company",
+                        activeCompanyId=shell.activeCompanyId,
+                        activeCompanyName=activeCompanyName,
+                        activeProjectId=shell.activeProjectId,
+                        activeProjectName=activeProjectName,
+                        workspaceRoot=shell.workspace.root,
+                        workspaceSelected=shell.workspace.selectedByUser,
+                        onOpenFile=openFile,
+                        onOpenDiff=openDiff,
+                        onSwitchView=selectView,
+                        onNotify=notify
+                      )
+
+                  else if activeView == "design"
+                    scroll flex=1 min-height=0 padding=20 testId="view-design"
+                      column gap=14 max-width="45rem"
+                        row display="flex" align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                          column gap=2
+                            text "ND Pencil" role="heading" aria-level=2 font-size="1.125rem" font-weight=700
+                            text "Freeform design surface (.op artifacts) targeting active project source" font-size="0.75rem" color="text.secondary"
+                          Badge(label="Sandboxed Bridge", tint=none)
+                        column padding=16 gap=8 border-radius=12 border-width=1 border-style="solid"
+                          border-color="border.soft" background-color="surface.card"
+                          text `Active workspace: ${shell.workspace.selectedByUser ? shell.workspace.root : "None selected"}` font-size="0.78125rem" color="text.primary"
+                          text "Freeform .op documents are hosted in ND Pencil's sandboxed child view in Electron. Inspect host bridge readiness in Settings." font-size="0.75rem" color="text.secondary"
+                          row display="flex" gap=8 padding-top=4
+                            button press=selectView("settings") testId="design-bridge-settings-btn"
+                              min-height=28 padding="4px 12px" border-radius=7 border-width=1 border-style="solid"
+                              border-color="border.soft" background-color="surface.thumb" color="text.primary"
+                              text "Inspect Host Bridges" font-size="0.75rem"
+
+                  else if activeView == "qa"
+                    scroll flex=1 min-height=0 padding=20 testId="view-qa"
+                      column gap=14 max-width="45rem"
+                        text "QA & Verification Suites" role="heading" aria-level=2 font-size="1.125rem" font-weight=700
+                        text `Target workspace: ${shell.workspace.selectedByUser ? shell.workspace.root : "No workspace selected"}` font-size="0.75rem" color="text.secondary"
+                        row display="flex" gap=8 flex-wrap="wrap"
+                          button press=selectQaSuite("unit") aria-pressed=(qaSelectedSuite == "unit") testId="qa-suite-unit"
+                            min-height=30 padding="4px 12px" border-radius=8 border-width=1 border-style="solid"
+                            border-color=(qaSelectedSuite == "unit" ? "accent.primary" : "border.soft")
+                            background-color=(qaSelectedSuite == "unit" ? "surface.selected" : "surface.card")
+                            text "Unit Tests" font-size="0.75rem"
+                          button press=selectQaSuite("typecheck") aria-pressed=(qaSelectedSuite == "typecheck") testId="qa-suite-typecheck"
+                            min-height=30 padding="4px 12px" border-radius=8 border-width=1 border-style="solid"
+                            border-color=(qaSelectedSuite == "typecheck" ? "accent.primary" : "border.soft")
+                            background-color=(qaSelectedSuite == "typecheck" ? "surface.selected" : "surface.card")
+                            text "Typecheck" font-size="0.75rem"
+                          button press=selectQaSuite("e2e") aria-pressed=(qaSelectedSuite == "e2e") testId="qa-suite-e2e"
+                            min-height=30 padding="4px 12px" border-radius=8 border-width=1 border-style="solid"
+                            border-color=(qaSelectedSuite == "e2e" ? "accent.primary" : "border.soft")
+                            background-color=(qaSelectedSuite == "e2e" ? "surface.selected" : "surface.card")
+                            text "E2E Acceptance" font-size="0.75rem"
+
+      // Create AI Company Modal Dialog
+      dialog id="create-company-dialog" aria-label="Create AI company" padding=20 border-radius=12 width="28rem" box-sizing="border-box"
+        background-color="surface.card" color="text.primary"
+        column gap=12
+          text "Create AI company" role="heading" aria-level=2 font-size="1rem" font-weight=700
+          text "Seeds an AI PM, builder, reviewer, researcher, teams, skills, and safety policies." font-size="0.75rem" color="text.secondary"
+          input value=companyDraftName input=editCompanyName placeholder="Company name" aria-label="Company name" testId="create-company-name"
+            height=34 padding="0 10px" border-radius=8 border-width=1 border-style="solid"
+            border-color="border.strong" background-color="surface.inset" color="text.primary"
+          input value=companyDraftMission input=editCompanyMission placeholder="Company mission" aria-label="Company mission" testId="create-company-mission"
+            height=34 padding="0 10px" border-radius=8 border-width=1 border-style="solid"
+            border-color="border.strong" background-color="surface.inset" color="text.primary"
+          row display="flex" justify-content="flex-end" gap=8 padding-top=4
+            button commandfor="create-company-dialog" command="close" testId="cancel-create-company-btn"
+              text "Cancel"
+            button press=submitCreateCompany disabled=createCompanyInvalid buttonStyle="filled" testId="submit-create-company-btn"
+              text "Create AI company"
+
+      // Remove AI Company Confirmation Dialog
+      dialog id="remove-company-dialog" role="alertdialog" aria-label="Remove company from ND?"
+        text `Remove "${activeCompanyName}" from ND? Workspace folders on disk are not changed.`
+        button press=confirmRemoveCompany destructive=true commandfor="remove-company-dialog" command="close" testId="confirm-remove-company-btn"
+          text "Remove company"
+        button commandfor="remove-company-dialog" command="close" testId="cancel-remove-company-btn"
+          text "Cancel"

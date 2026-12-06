@@ -1,0 +1,955 @@
+﻿// ND-DSH Exact Chat Workspace (`apps/nd-exact/chat.contract`)
+// Owned by @exact-ui-chat: Sessions list, Chat thread, Agent composer,
+// Diff/Review pane, and Model selector.
+
+use NdReply, NdChatSession, NdChatMessage, NdRouterModel, NdDiffHunkLine, NdDiffDocument, NdChatSnapshot from "./shapes.contract"
+use EmptyState, Badge from "exact:content"
+
+shape ChatDiffComment
+  id: string
+  path: string
+  lineLabel: string
+  body: string
+
+shape ChatSkillPreset
+  name: string
+  tag: string
+  summary: string
+  template: string
+
+shape ChatEngineOption
+  id: string
+  label: string
+
+fn skillPresets(): ChatSkillPreset[] = [
+  ChatSkillPreset(name="plan", tag="workflow", summary="Draft a step-by-step plan before editing", template="/plan "),
+  ChatSkillPreset(name="review", tag="quality", summary="Review recent diff hunks and risks", template="/review "),
+  ChatSkillPreset(name="debug", tag="triage", summary="Trace errors and reproduce root cause", template="/debug "),
+  ChatSkillPreset(name="test", tag="verify", summary="Run targeted tests and check regressions", template="/test "),
+  ChatSkillPreset(name="summarize", tag="notes", summary="Summarize thread decisions and next steps", template="/summarize ")
+]
+
+fn engineOptions(): ChatEngineOption[] = [
+  ChatEngineOption(id="nd-harness", label="ND Harness"),
+  ChatEngineOption(id="codex-cli", label="Codex CLI"),
+  ChatEngineOption(id="zcode-cli", label="ZCode CLI"),
+  ChatEngineOption(id="chatgpt-web", label="ChatGPT Web"),
+  ChatEngineOption(id="gemini-web", label="Gemini Web"),
+  ChatEngineOption(id="deepseek-web", label="DeepSeek Web")
+]
+
+fn permissionLabel(mode: string): string = match mode {
+  case "read-only" => "Read only",
+  case "danger-full-access" => "Full access",
+  else => "Workspace write"
+}
+
+fn engineDisplayName(engineId: string): string = match engineId {
+  case "codex-cli" => "Codex CLI",
+  case "zcode-cli" => "ZCode CLI",
+  case "chatgpt-web" => "ChatGPT Web",
+  case "gemini-web" => "Gemini Web",
+  case "deepseek-web" => "DeepSeek Web",
+  else => "ND Harness"
+}
+
+fn compactModelName(modelId: string, models: NdRouterModel[]): string = match first(models.filter(m => m.id == modelId)) {
+  case some(m) => m.label != "" ? m.label : m.id,
+  case none => modelId != "" ? modelId : "Select model"
+}
+
+style ChatChip
+  padding="2px 7px"
+  border-radius=6
+  font-size="0.6875rem"
+  border-width=1
+  border-style="solid"
+  border-color="border.soft"
+  background-color="surface.card"
+  color="text.soft"
+
+style ChatSectionLabel
+  font-size="0.6875rem"
+  font-weight=600
+  color="text.faint"
+  letter-spacing="0.06em"
+
+component ChatWorkspace
+  props
+    workspaceRoot: string
+    workspaceName: string
+    workspaceSelected: bool
+    workspaceProfile: string
+    activeProjectId: string
+    activeProjectName: string
+    sessionsCollapsed: bool
+    harnessState: string
+    harnessModel: string
+    requestedDiffPath: string
+    requestedDiffStaged: bool
+    onOpenFile: action
+    onClearDiff: action
+    onNotify: action
+
+  state requestedSessionId = ""
+  state localEngineId = ""
+  state localModelId = ""
+  state localPermissionMode = ""
+  state reasoningEffort = "medium"
+  state planMode = false
+  state showArchived = false
+  state sessionFilter = ""
+  state draft = ""
+  state modelQuery = ""
+  state modelPanelOpen = false
+  state skillsPanelOpen = false
+  state contextPanelOpen = false
+  state splitMode = false
+  state splitSecondarySessionId = ""
+  state diffOpen = false
+  state diffMode = "unified"
+  state localDiffPath = ""
+  state localDiffStaged = false
+  state diffComments: ChatDiffComment[] = []
+  state diffCommentSeq = 0
+  state composerError = ""
+
+  resource snapshot = chatSnapshot(activeProjectId, requestedSessionId) as shape NdChatSnapshot else empty(
+    activeSessionId="",
+    selectedEngineId="nd-harness",
+    selectedModelId="",
+    permissionMode="workspace-write",
+    sessions=[],
+    messages=[],
+    models=[],
+    activeDiff=none
+  )
+
+  derive activeDiffPath = localDiffPath != "" ? localDiffPath : requestedDiffPath
+  derive activeDiffStaged = localDiffPath != "" ? localDiffStaged : requestedDiffStaged
+
+  resource diffDoc = gitDiff(activeDiffPath, activeDiffStaged) when activeDiffPath != "" as shape NdDiffDocument else empty(
+    relativePath="",
+    staged=false,
+    additions=0,
+    deletions=0,
+    lines=[]
+  )
+
+  mutation createSessionReply as shape NdReply refreshes snapshot then afterCreate
+  mutation selectSessionReply as shape NdReply refreshes snapshot then afterSelect
+  mutation sendMessageReply as shape NdReply refreshes snapshot then afterSend
+  mutation selectModelReply as shape NdReply refreshes snapshot then afterModel
+  mutation archiveSessionReply as shape NdReply refreshes snapshot then afterArchive
+
+  derive effectiveSessionId = requestedSessionId != "" ? requestedSessionId : snapshot.activeSessionId
+  derive activeEngineId = localEngineId != "" ? localEngineId : (snapshot.selectedEngineId != "" ? snapshot.selectedEngineId : "nd-harness")
+  derive activeModelId = localModelId != "" ? localModelId : (snapshot.selectedModelId != "" ? snapshot.selectedModelId : (harnessModel != "" ? harnessModel : "deepseek-chat"))
+  derive activePermissionMode = localPermissionMode != "" ? localPermissionMode : (snapshot.permissionMode != "" ? snapshot.permissionMode : "workspace-write")
+  derive activeModelLabel = compactModelName(activeModelId, snapshot.models)
+  derive activeSessionOpt = first(snapshot.sessions.filter(s => s.id == effectiveSessionId))
+  derive activeSessionTitle = match activeSessionOpt {
+    case some(s) => s.title != "" ? s.title : "Untitled chat",
+    case none => `New ${engineDisplayName(activeEngineId)} chat`
+  }
+  derive activeSessionRunning = match activeSessionOpt {
+    case some(s) => s.running,
+    case none => false
+  }
+
+  derive trimmedSessionFilter = sessionFilter.trim().toLowerCase()
+  derive filteredSessions = snapshot.sessions.filter(s => (showArchived ? s.archived : not s.archived) and (trimmedSessionFilter == "" or s.title.toLowerCase().includes(trimmedSessionFilter) or s.engineId.toLowerCase().includes(trimmedSessionFilter) or s.preview.toLowerCase().includes(trimmedSessionFilter)))
+  derive trimmedModelQuery = modelQuery.trim().toLowerCase()
+  derive filteredModels = snapshot.models.filter(m => trimmedModelQuery == "" or m.label.toLowerCase().includes(trimmedModelQuery) or m.id.toLowerCase().includes(trimmedModelQuery) or m.providerName.toLowerCase().includes(trimmedModelQuery))
+
+  derive splitSessionId = splitSecondarySessionId != "" ? splitSecondarySessionId : match first(snapshot.sessions.filter(s => s.id != effectiveSessionId)) {
+    case some(s) => s.id,
+    case none => effectiveSessionId
+  }
+  derive splitSessionOpt = first(snapshot.sessions.filter(s => s.id == splitSessionId))
+
+  derive showDiffPanel = diffOpen or requestedDiffPath != ""
+  derive resolvedDiff = activeDiffPath != "" ? diffDoc : match snapshot.activeDiff {
+    case some(d) => d,
+    case none => NdDiffDocument(relativePath="", staged=false, additions=0, deletions=0, lines=[])
+  }
+
+  derive mentionStartsSkill = draft.trim().startsWith("/")
+  derive showSkillSuggest = skillsPanelOpen or mentionStartsSkill
+  derive busyNow = pending(sendMessageReply) or activeSessionRunning
+  derive lastMsgId = match snapshot.messages.at(-1) {
+    case some(m) => m.id,
+    case none => ""
+  }
+
+  action refreshAll
+    refresh snapshot
+    if activeDiffPath != ""
+      refresh diffDoc
+
+  action editSessionFilter(v: string)
+    sessionFilter = v
+
+  action toggleShowArchived
+    showArchived = not showArchived
+
+  action startSessionWithEngine(engineId: string)
+    if not pending(createSessionReply)
+      let title = `New ${engineDisplayName(engineId)} chat`
+      localEngineId = engineId
+      send createSessionReply = createChatSession(activeProjectId, title, engineId, activeModelId)
+
+  action startDefaultSession
+    startSessionWithEngine(activeEngineId)
+
+  action afterCreate
+    match createSessionReply
+      case some(r)
+        if r.ok
+          requestedSessionId = ""
+          localEngineId = ""
+          localModelId = ""
+          composerError = ""
+          if r.detail != ""
+            onNotify(r.detail)
+        else
+          let msg = r.error != "" ? r.error : "Failed to create session"
+          composerError = msg
+          onNotify(msg)
+      case none
+        composerError = ""
+
+  action pickSession(id: string)
+    requestedSessionId = id
+    localEngineId = ""
+    localModelId = ""
+    send selectSessionReply = selectChatSession(id)
+
+  action afterSelect
+    match selectSessionReply
+      case some(r)
+        if r.ok
+          requestedSessionId = ""
+        else if r.error != ""
+          onNotify(r.error)
+      case none
+        composerError = composerError
+
+  action toggleArchiveSession(id: string)
+    if not pending(archiveSessionReply)
+      send archiveSessionReply = archiveChatSession(id)
+
+  action afterArchive
+    match archiveSessionReply
+      case some(r)
+        if not r.ok and r.error != ""
+          onNotify(r.error)
+      case none
+        composerError = composerError
+
+  action editDraft(v: string)
+    draft = v
+
+  action onComposerKey(keyName: string, event: KeyboardEvent)
+    if keyName == "Enter" and not event.shiftKey and not event.isComposing
+      sendPrompt()
+
+  action sendPrompt
+    let raw = draft.trim()
+    if raw != "" and not pending(sendMessageReply)
+      let outbound = planMode ? `[Plan Mode · Read-only]\n${raw}` : raw
+      composerError = ""
+      skillsPanelOpen = false
+      send sendMessageReply = sendChatMessage(effectiveSessionId, outbound, activeEngineId, activeModelId, planMode ? "read-only" : activePermissionMode)
+
+  action afterSend
+    match sendMessageReply
+      case some(r)
+        if r.ok
+          draft = ""
+          composerError = ""
+          scrollIntoView("chat-transcript", lastMsgId, block="end")
+        else
+          let msg = r.error != "" ? r.error : "Couldn't send message"
+          composerError = msg
+          onNotify(msg)
+      case none
+        composerError = ""
+
+  action applyStarterPrompt(textValue: string)
+    draft = textValue
+    focus("chat-composer")
+
+  action insertSkillTemplate(tpl: string)
+    draft = `${tpl}${draft.trim()}`
+    skillsPanelOpen = false
+    focus("chat-composer")
+
+  action quoteMessage(body: string)
+    draft = `Regarding previous reply:\n> ${body.slice(0, 160)}\n\n`
+    focus("chat-composer")
+
+  action retryNotice(body: string)
+    if not pending(sendMessageReply)
+      send sendMessageReply = sendChatMessage(effectiveSessionId, `Retry: ${body}`, activeEngineId, activeModelId, activePermissionMode)
+
+  action changeEngine(engineId: string)
+    localEngineId = engineId
+
+  action changePermission(mode: string)
+    localPermissionMode = mode
+
+  action togglePlanMode
+    planMode = not planMode
+
+  action toggleSkillsPanel
+    skillsPanelOpen = not skillsPanelOpen
+    modelPanelOpen = false
+    contextPanelOpen = false
+
+  action toggleModelPanel
+    modelPanelOpen = not modelPanelOpen
+    skillsPanelOpen = false
+    contextPanelOpen = false
+
+  action toggleContextPanel
+    contextPanelOpen = not contextPanelOpen
+    modelPanelOpen = false
+    skillsPanelOpen = false
+
+  action editModelQuery(v: string)
+    modelQuery = v
+
+  action chooseModel(modelId: string)
+    localModelId = modelId
+    modelPanelOpen = false
+    send selectModelReply = selectChatModel(effectiveSessionId, modelId)
+
+  action afterModel
+    match selectModelReply
+      case some(r)
+        if not r.ok and r.error != ""
+          onNotify(r.error)
+      case none
+        composerError = composerError
+
+  action chooseEffort(effort: string)
+    reasoningEffort = effort
+
+  action toggleSplitMode
+    splitMode = not splitMode
+
+  action pickSplitSession(id: string)
+    splitSecondarySessionId = id
+
+  action toggleDiffPanel
+    diffOpen = not diffOpen
+
+  action setDiffViewMode(mode: string)
+    diffMode = mode
+
+  action loadDiffPath(path: string, staged: bool)
+    localDiffPath = path
+    localDiffStaged = staged
+    diffOpen = true
+
+  action closeDiffPanel
+    diffOpen = false
+    localDiffPath = ""
+    localDiffStaged = false
+    onClearDiff()
+
+  action addDiffComment(path: string, lineLabel: string, body: string)
+    let nextSeq = diffCommentSeq + 1
+    diffCommentSeq = nextSeq
+    diffComments = diffComments.concat([ChatDiffComment(id=`c-${nextSeq}`, path=path, lineLabel=lineLabel, body=body)])
+
+  action deleteDiffComment(commentId: string)
+    diffComments = diffComments.filter(c => c.id != commentId)
+
+  action sendDiffFeedbackToChat
+    if diffComments.length > 0
+      let summary = diffComments.map(c => `- ${c.path} (${c.lineLabel}): ${c.body}`).join("\n")
+      draft = `Please address these inline diff review comments:\n${summary}\n\n${draft}`
+      focus("chat-composer")
+
+  view
+    row flex=1 min-height=0 min-width=0 height="100%" width="100%" overflow="hidden" testId="chat-workspace"
+      if not sessionsCollapsed
+        column width="13rem" flex-shrink=0 height="100%" background-color="surface.sidebar"
+          border-right-width=1 border-right-style="solid" border-right-color="border.soft"
+          testId="sessions-sidebar"
+          @media (min-width: 1280px)
+            width="14.5rem"
+          @media (max-width: 760px)
+            display="none"
+          column padding="10px 10px 8px 10px" gap=8
+            border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+            row align-items="center" gap=6
+              button press=startDefaultSession disabled=pending(createSessionReply) buttonStyle="filled"
+                flex=1 padding="6px 10px" testId="chat-new-session" aria-label="New chat session"
+                image "symbol:add"
+                text "New Session" font-size="0.75rem" font-weight=600
+              button popovertarget="new-engine-menu" buttonStyle="bordered" padding="6px 8px"
+                aria-label="New session with engine" testId="chat-new-engine-menu-btn"
+                image "symbol:more"
+            column id="new-engine-menu" popover="auto" role="menu" aria-label="Start session with engine"
+              padding=6 gap=2 background-color="surface.card" border-radius=10
+              border-width=1 border-style="solid" border-color="border.strong"
+              for eng in engineOptions() key=eng.id
+                button press=startSessionWithEngine(eng.id) popovertarget="new-engine-menu" popovertargetaction="hide"
+                  buttonStyle="plain" padding="5px 10px" testId=`new-engine-${eng.id}`
+                  text `New ${eng.label} chat` font-size="0.75rem"
+
+            row align-items="center" gap=6 padding="2px 4px"
+              image "symbol:layers"
+              if workspaceSelected
+                text (workspaceName != "" ? workspaceName : workspaceRoot) font-size="0.75rem" font-weight=600
+                  color="text.primary" flex=1 min-width=0 overflow="hidden" text-overflow="ellipsis" white-space="nowrap"
+                if activeProjectName != ""
+                  Badge(label=activeProjectName, tint=none)
+              else
+                text "No project selected" font-size="0.71875rem" color="text.faint" flex=1
+
+          column padding="8px 10px" gap=6
+            border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+            row align-items="center" justify-content="space-between" gap=6
+              row align-items="center" gap=6
+                text "CHATS" class=ChatSectionLabel
+                text `${filteredSessions.length}` font-size="0.65625rem" font-weight=600 padding="1px 6px"
+                  border-radius=10 background-color="surface.card" color="text.secondary" testId="sessions-count"
+              row align-items="center" gap=2
+                button press=toggleShowArchived buttonStyle=(showArchived ? "tinted" : "plain") padding=4
+                  min-width="1.5rem" min-height="1.5rem"
+                  aria-label=(showArchived ? "Showing archived chats" : "Show archived chats")
+                  aria-pressed=showArchived testId="chat-toggle-archived"
+                  image "symbol:bookmark"
+                button press=refreshAll buttonStyle="plain" padding=4
+                  min-width="1.5rem" min-height="1.5rem"
+                  aria-label="Refresh sessions" testId="chat-refresh-sessions"
+                  image "symbol:refresh"
+            input value=sessionFilter input=editSessionFilter placeholder="Filter chats…"
+              aria-label="Filter sessions" testId="chat-session-search"
+              padding="5px 8px" border-radius=7 border-width=1 border-style="solid" border-color="border.soft"
+              background-color="surface.inset" font-size="0.75rem" color="text.primary"
+
+          scroll flex=1 min-height=0 padding="6px 8px" overflow-x="hidden"
+            if filteredSessions.length == 0
+              column padding=12 gap=4 align-items="center"
+                text (showArchived ? "No archived chats" : "No sessions match") font-size="0.75rem" color="text.faint"
+            else
+              column gap=4
+                for s in filteredSessions key=s.id
+                  ChatSessionRow(
+                    item=s,
+                    active=(s.id == effectiveSessionId),
+                    onSelect=pickSession,
+                    onArchive=toggleArchiveSession
+                  )
+
+      column flex=1 min-width=0 min-height=0 height="100%" background-color="surface.zero" overflow="hidden"
+        header display="flex" align-items="center" justify-content="space-between" flex-wrap="wrap" gap=6
+          padding="8px 12px" background-color="surface.titlebar"
+          border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+          row align-items="center" gap=8 flex="1 1 11rem" min-width=0
+            box width=9 height=9 border-radius=5 flex-shrink=0
+              background-color=(busyNow ? "status.info" : harnessState == "error" ? "status.danger" : harnessState == "ready" ? "status.success" : "text.faint")
+            column flex=1 min-width=0 gap=1
+              text (activeEngineId == "nd-harness" ? "ACTIVE THREAD" : "ENGINE THREAD")
+                font-size="0.625rem" font-weight=600 letter-spacing="0.06em" color="text.faint"
+              text activeSessionTitle font-size="0.8125rem" font-weight=600 color="text.primary"
+                overflow="hidden" text-overflow="ellipsis" white-space="nowrap" testId="active-thread-title"
+          row align-items="center" gap=6 flex-wrap="wrap" min-width=0
+            text `${engineDisplayName(activeEngineId)} · ${activeModelLabel}` class=ChatChip
+              max-width="14rem" overflow="hidden" text-overflow="ellipsis" white-space="nowrap"
+              testId="header-engine-model-chip"
+            button press=toggleSplitMode buttonStyle=(splitMode ? "tinted" : "bordered") padding="4px 9px"
+              min-height="1.5rem"
+              aria-pressed=splitMode aria-label="Toggle split chat view" testId="chat-toggle-split"
+              text (splitMode ? "Single view" : "Split") font-size="0.71875rem"
+            button press=toggleDiffPanel buttonStyle=(showDiffPanel ? "tinted" : "bordered") padding="4px 9px"
+              min-height="1.5rem"
+              aria-pressed=showDiffPanel aria-label="Toggle diff review pane" testId="chat-toggle-diff"
+              text "Diff / Review" font-size="0.71875rem"
+
+        row flex=1 min-height=0 min-width=0 overflow="hidden"
+          column flex=1 min-width=0 min-height=0 overflow="hidden"
+            if showDiffPanel
+              DiffReviewPane(
+                doc=resolvedDiff,
+                diffPath=activeDiffPath,
+                diffStaged=activeDiffStaged,
+                diffMode=diffMode,
+                comments=diffComments,
+                onSetMode=setDiffViewMode,
+                onLoadPath=loadDiffPath,
+                onOpenFile=onOpenFile,
+                onAddComment=addDiffComment,
+                onDeleteComment=deleteDiffComment,
+                onSendFeedback=sendDiffFeedbackToChat,
+                onClose=closeDiffPanel
+              )
+            else if snapshot.messages.length == 0 and not busyNow
+              column flex=1 min-height=0 padding=16
+                EmptyState(
+                  symbol=(workspaceProfile == "general" ? "symbol:sparkles" : "symbol:layers"),
+                  title=(workspaceProfile == "general" ? "ND Assistant" : "ND Coding Agent"),
+                  message=(workspaceProfile == "general" ? "Write memos, research topics, plan milestones, or coordinate workspace tasks." : "Build, debug, and ship — inspect repository code, review diffs, and run autonomous workflows.")
+                )
+                  row flex-wrap="wrap" justify-content="center" gap=8 margin-top=8
+                    button press=applyStarterPrompt(workspaceProfile == "general" ? "Draft an executive summary and action plan for: " : "Explain the architecture and main components of this repository.")
+                      buttonStyle="bordered" padding="5px 10px" testId="starter-chip-1"
+                      text (workspaceProfile == "general" ? "Draft memo" : "Explain architecture") font-size="0.71875rem"
+                    button press=applyStarterPrompt(workspaceProfile == "general" ? "Research and summarize best practices for: " : "Run the automated test suite and report any failing tests.")
+                      buttonStyle="bordered" padding="5px 10px" testId="starter-chip-2"
+                      text (workspaceProfile == "general" ? "Research web" : "Run tests & health") font-size="0.71875rem"
+                    button press=applyStarterPrompt(workspaceProfile == "general" ? "Break down this goal into project milestones: " : "Find and debug recent regressions in: ")
+                      buttonStyle="bordered" padding="5px 10px" testId="starter-chip-3"
+                      text (workspaceProfile == "general" ? "Plan milestones" : "Find & debug issues") font-size="0.71875rem"
+            else
+              list id="chat-transcript" appearance="none" virtualized=true align-content="end"
+                scroll-start="end" scrollFollowEnd=true flex=1 min-height=0 padding="8px 0"
+                testId="chat-transcript"
+                for msg in snapshot.messages key=msg.id
+                  ChatMessageRow(msg=msg, onQuote=quoteMessage, onRetry=retryNotice)
+
+            if busyNow
+              row align-items="center" gap=8 padding="6px 14px" testId="chat-busy-indicator"
+                image "symbol:sparkles"
+                text `${engineDisplayName(activeEngineId)} is thinking…` font-size="0.75rem" color="text.secondary"
+
+            if modelPanelOpen
+              column margin="0 12px 6px 12px" padding=10 gap=8 border-radius=12
+                background-color="surface.card" border-width=1 border-style="solid" border-color="border.strong"
+                testId="model-selector-panel"
+                row align-items="center" justify-content="space-between" gap=8
+                  text "Router Model & Reasoning" font-size="0.75rem" font-weight=600 color="text.primary"
+                  row align-items="center" gap=6
+                    text "Effort:" font-size="0.6875rem" color="text.faint"
+                    for eff in ["low", "medium", "high"] key=eff
+                      button press=chooseEffort(eff) buttonStyle=(reasoningEffort == eff ? "tinted" : "plain")
+                        padding="2px 7px" aria-pressed=(reasoningEffort == eff) testId=`effort-${eff}`
+                        text eff font-size="0.6875rem"
+                    button press=toggleModelPanel buttonStyle="plain" padding=3
+                      min-width="1.5rem" min-height="1.5rem"
+                      aria-label="Close model selector" testId="model-selector-close"
+                      image "symbol:close"
+                input value=modelQuery input=editModelQuery placeholder="Search router models or providers…"
+                  aria-label="Filter models" testId="model-search-input"
+                  padding="5px 8px" border-radius=7 border-width=1 border-style="solid" border-color="border.soft"
+                  background-color="surface.inset" font-size="0.75rem" color="text.primary"
+                scroll max-height=210 overflow-x="hidden"
+                  if filteredModels.length == 0
+                    text "No matching models in catalog." font-size="0.75rem" color="text.faint" padding=8
+                  else
+                    column gap=4
+                      for m in filteredModels key=m.id
+                        button press=chooseModel(m.id) disabled=(not m.available)
+                          role="menuitemradio" aria-checked=(m.id == activeModelId)
+                          background-color=(m.id == activeModelId ? "surface.selected" : "transparent")
+                          border-width=1 border-style="solid"
+                          border-color=(m.id == activeModelId ? "accent.primary" : "transparent")
+                          padding="6px 8px" border-radius=8 testId=`model-option-${m.id}`
+                          row align-items="center" justify-content="space-between" gap=8 width="100%"
+                            column flex=1 min-width=0 align-items="flex-start" gap=1
+                              row align-items="center" gap=6
+                                text (m.label != "" ? m.label : m.id) font-size="0.75rem" font-weight=600 color="text.primary"
+                                if m.tier != ""
+                                  Badge(label=m.tier, tint=none)
+                              text `${m.providerName} · ${m.id}` font-size="0.65625rem" font-family="monospace" color="text.faint"
+                            if m.id == activeModelId
+                              image "symbol:checkmark"
+
+            if showSkillSuggest
+              column margin="0 12px 6px 12px" padding=8 gap=4 border-radius=12
+                background-color="surface.card" border-width=1 border-style="solid" border-color="border.strong"
+                testId="composer-skills-popover"
+                row align-items="center" justify-content="space-between" padding="2px 4px"
+                  text "ND Skills & Context" font-size="0.71875rem" font-weight=600 color="text.primary"
+                  button press=toggleSkillsPanel buttonStyle="plain" padding=2 min-width="1.5rem" min-height="1.5rem"
+                    aria-label="Close skills menu"
+                    image "symbol:close"
+                for sk in skillPresets() key=sk.name
+                  button press=insertSkillTemplate(sk.template) background-color="transparent" padding="5px 8px"
+                    border-radius=7 testId=`skill-preset-${sk.name}`
+                    row align-items="center" justify-content="space-between" gap=8 width="100%"
+                      text `/${sk.name}` font-size="0.75rem" font-weight=600 color="accent.primary"
+                      text sk.summary font-size="0.71875rem" color="text.secondary" flex=1 min-width=0
+                      text sk.tag font-size="0.625rem" color="text.faint"
+
+            if contextPanelOpen
+              column margin="0 12px 6px 12px" padding=10 gap=6 border-radius=12
+                background-color="surface.card" border-width=1 border-style="solid" border-color="border.strong"
+                testId="composer-context-popover"
+                row align-items="center" justify-content="space-between"
+                  text "Context & Session Summary" font-size="0.75rem" font-weight=600 color="text.primary"
+                  button press=toggleContextPanel buttonStyle="plain" padding=2 min-width="1.5rem" min-height="1.5rem"
+                    aria-label="Close context popover"
+                    image "symbol:close"
+                row gap=12 flex-wrap="wrap"
+                  text `Messages: ${snapshot.messages.length}` font-size="0.71875rem" color="text.soft"
+                  text `Engine: ${engineDisplayName(activeEngineId)}` font-size="0.71875rem" color="text.soft"
+                  text `Model: ${activeModelLabel} (${reasoningEffort})` font-size="0.71875rem" color="text.soft"
+                  text `Mode: ${permissionLabel(activePermissionMode)}` font-size="0.71875rem" color="text.soft"
+                if workspaceSelected
+                  text `Workspace: ${workspaceRoot}` font-size="0.6875rem" font-family="monospace" color="text.faint"
+
+            column margin="6px 12px 10px 12px" padding="10px 12px" gap=8 border-radius=14
+              background-color="surface.card" border-width=1 border-style="solid" border-color="border.strong"
+              testId="chat-composer-box"
+              if planMode
+                row align-items="center" gap=6 padding="4px 8px" border-radius=7
+                  background-color="surface.selected" testId="plan-mode-banner"
+                  image "symbol:layers"
+                  text "Plan Mode active — next turn runs read-only and produces a plan for approval."
+                    font-size="0.6875rem" color="text.selected" flex=1
+              if composerError != ""
+                text composerError font-size="0.71875rem" color="status.danger" testId="composer-error"
+              textarea id="chat-composer" value=draft input=editDraft key=onComposerKey
+                rows=2 field-sizing="content" max-height=160
+                placeholder=(workspaceProfile == "general" ? "Ask anything, create, or plan — / skills, Enter to send" : "Ask the agent to build, debug, or review — / skills, Enter to send")
+                aria-label="Chat prompt" testId="chat-composer"
+                border-style="none" border-width=0 background-color="transparent" padding=0 font-size="0.8125rem" color="text.primary"
+              row align-items="center" justify-content="space-between" gap=8 flex-wrap="wrap"
+                padding-top=6 border-top-width=1 border-top-style="solid" border-top-color="border.soft"
+                row align-items="center" gap=6 flex-wrap="wrap"
+                  button press=toggleSkillsPanel buttonStyle=(showSkillSuggest ? "tinted" : "plain")
+                    padding="4px 8px" testId="composer-skills-btn" aria-label="Insert skill"
+                    image "symbol:sparkles"
+                    text "Skills" font-size="0.71875rem"
+                  select value=activePermissionMode change=changePermission aria-label="Permission mode"
+                    testId="composer-permission-select"
+                    padding="3px 6px" border-radius=6 border-width=1 border-style="solid" border-color="border.soft"
+                    background-color="surface.zero" font-size="0.71875rem" color="text.soft"
+                    option "Read only" value="read-only"
+                    option "Workspace write" value="workspace-write"
+                    option "Full access" value="danger-full-access"
+                  button press=togglePlanMode buttonStyle=(planMode ? "tinted" : "bordered")
+                    padding="4px 8px" aria-pressed=planMode testId="plan-mode-toggle"
+                    text (planMode ? "Plan · read-only" : "Plan") font-size="0.71875rem"
+                  button press=toggleContextPanel buttonStyle=(contextPanelOpen ? "tinted" : "plain")
+                    padding="4px 8px" testId="composer-context-btn" aria-label="Inspect thread context"
+                    text `Context (${snapshot.messages.length})` font-size="0.71875rem"
+                row align-items="center" gap=6 flex-wrap="wrap" min-width=0
+                  select value=activeEngineId change=changeEngine aria-label="Coding engine"
+                    testId="composer-engine-select"
+                    padding="3px 6px" border-radius=6 border-width=1 border-style="solid" border-color="border.soft"
+                    background-color="surface.zero" font-size="0.71875rem" color="text.soft"
+                    for eng in engineOptions() key=eng.id
+                      option eng.label value=eng.id
+                  button press=toggleModelPanel buttonStyle=(modelPanelOpen ? "tinted" : "bordered")
+                    padding="4px 9px" testId="composer-model-btn" aria-label="Choose model"
+                    text `${activeModelLabel} · ${reasoningEffort}` font-size="0.71875rem"
+                  button press=sendPrompt disabled=(draft.trim() == "" or pending(sendMessageReply))
+                    buttonStyle="filled" retainFocus=true padding="6px 10px"
+                    aria-label="Send message" testId="chat-send"
+                    image "symbol:send"
+
+          if splitMode
+            column width="15rem" max-width="46%" min-width="10rem" flex-shrink=0 min-height=0
+              border-left-width=1 border-left-style="solid" border-left-color="border.soft"
+              background-color="surface.sidebar" testId="chat-split-pane"
+              row align-items="center" justify-content="space-between" gap=6 padding="8px 10px"
+                border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+                background-color="surface.titlebar"
+                text "Split Monitor" font-size="0.75rem" font-weight=600 color="text.primary"
+                select value=splitSessionId change=pickSplitSession aria-label="Secondary split session"
+                  testId="split-session-select"
+                  padding="3px 6px" border-radius=6 border-width=1 border-style="solid" border-color="border.soft"
+                  background-color="surface.zero" font-size="0.6875rem" color="text.primary"
+                  for s in snapshot.sessions key=s.id
+                    option (s.title != "" ? s.title : s.id) value=s.id
+              scroll flex=1 min-height=0 padding=10
+                match splitSessionOpt
+                  case some(ss)
+                    column gap=8
+                      row align-items="center" gap=6
+                        Badge(label=engineDisplayName(ss.engineId), tint=none)
+                        if ss.running
+                          Badge(label="Running", tint=some("-exact-system-blue"))
+                      text (ss.title != "" ? ss.title : "Untitled chat") font-size="0.8125rem" font-weight=600 color="text.primary"
+                      text (ss.preview != "" ? ss.preview : "No preview yet.") font-size="0.75rem" color="text.secondary" white-space="pre-wrap"
+                      button press=pickSession(ss.id) buttonStyle="bordered" padding="5px 10px"
+                        testId="split-focus-session"
+                        text "Focus in main pane" font-size="0.71875rem"
+                  case none
+                    text "No secondary session available." font-size="0.75rem" color="text.faint"
+
+component ChatSessionRow
+  props
+    item: NdChatSession
+    active: bool
+    onSelect: action
+    onArchive: action
+  view
+    row align-items="center" gap=6 padding="6px 8px" border-radius=10
+      background-color=(active ? "surface.selected" : "transparent")
+      border-width=1 border-style="solid"
+      border-color=(active ? "accent.primary" : "transparent")
+      testId=`session-row-${item.id}`
+      button press=onSelect(item.id) flex=1 min-width=0 background-color="transparent"
+        display="flex" flex-direction="column" align-items="flex-start" gap=2 text-align="left"
+        aria-label=`Open session ${item.title != "" ? item.title : "Untitled chat"}`
+        testId=`session-select-${item.id}`
+        row align-items="center" gap=6 width="100%"
+          box width=7 height=7 border-radius=4 flex-shrink=0
+            background-color=(item.running ? "status.info" : item.archived ? "text.faint" : "status.success")
+          text (item.title != "" ? item.title : "Untitled chat")
+            font-size="0.78125rem" font-weight=(active ? 600 : 500)
+            color=(active ? "text.selected" : "text.primary")
+            flex=1 min-width=0 overflow="hidden" text-overflow="ellipsis" white-space="nowrap"
+          if item.updatedLabel != ""
+            text item.updatedLabel font-size="0.65625rem" color="text.faint" flex-shrink=0
+        row align-items="center" gap=6 width="100%"
+          text (item.engineId != "" ? item.engineId : "nd-harness")
+            font-size="0.625rem" padding="1px 5px" border-radius=4
+            background-color="surface.card" border-width=1 border-style="solid" border-color="border.soft"
+            color="text.soft"
+          if item.model != ""
+            text item.model font-size="0.65625rem" color="text.secondary" flex=1 min-width=0
+              overflow="hidden" text-overflow="ellipsis" white-space="nowrap"
+          if item.running
+            Badge(label="Running", tint=some("-exact-system-blue"))
+        if item.preview != ""
+          text item.preview font-size="0.6875rem" color="text.faint" width="100%"
+            overflow="hidden" text-overflow="ellipsis" white-space="nowrap"
+      button press=onArchive(item.id) background-color="transparent" padding=4 border-radius=6
+        min-width="1.5rem" min-height="1.5rem"
+        aria-label=(item.archived ? `Unarchive ${item.title}` : `Archive ${item.title}`)
+        testId=`session-archive-${item.id}`
+        image (item.archived ? "symbol:refresh" : "symbol:bookmark")
+
+component ChatMessageRow
+  props
+    msg: NdChatMessage
+    onQuote: action
+    onRetry: action
+  view
+    column width="100%"
+      if msg.role == "user"
+        row justify-content="flex-end" padding="4px 12px" testId=`msg-user-${msg.id}`
+          column max-width="78%" padding="9px 13px" border-radius=16 gap=4
+            background-color="surface.selected" border-width=1 border-style="solid" border-color="border.soft"
+            text msg.content white-space="pre-line" overflow-wrap="anywhere"
+              font-size="0.8125rem" line-height=1.5 color="text.primary"
+            if msg.timestampLabel != ""
+              text msg.timestampLabel font-size="0.625rem" color="text.faint" align-self="flex-end"
+      else if msg.role == "tool" or msg.toolName != ""
+        column margin="3px 12px" padding="8px 11px" border-radius=10 gap=4
+          background-color="surface.card" border-width=1 border-style="solid" border-color="border.soft"
+          testId=`msg-tool-${msg.id}`
+          row align-items="center" gap=8
+            image "symbol:layers"
+            text (msg.toolName != "" ? msg.toolName : "Tool call") font-size="0.71875rem" font-weight=600
+              font-family="monospace" color="text.primary" flex=1 min-width=0
+            if msg.toolStatus != ""
+              Badge(
+                label=msg.toolStatus,
+                tint=(msg.toolStatus == "error" ? some("-exact-system-red") : msg.toolStatus == "running" ? some("-exact-system-blue") : some("-exact-system-green"))
+              )
+          if msg.content != ""
+            text msg.content white-space="pre-line" overflow-wrap="anywhere"
+              font-size="0.71875rem" font-family="monospace" color="text.secondary"
+      else if msg.role == "error" or msg.role == "notice" or msg.role == "system"
+        column margin="4px 12px" padding="10px 12px" border-radius=10 gap=6
+          background-color="surface.card" border-width=1 border-style="solid"
+          border-color=(msg.role == "error" ? "status.danger" : "status.warning")
+          testId=`msg-notice-${msg.id}`
+          row align-items="center" gap=6
+            image "symbol:alert"
+            text (msg.author != "" ? msg.author : "Runtime") font-size="0.6875rem" font-weight=600
+              color=(msg.role == "error" ? "status.danger" : "status.warning") flex=1
+            if msg.timestampLabel != ""
+              text msg.timestampLabel font-size="0.625rem" color="text.faint"
+          text msg.content white-space="pre-line" overflow-wrap="anywhere"
+            font-size="0.78125rem" color="text.primary"
+          row gap=6
+            button press=onRetry(msg.content) buttonStyle="bordered" padding="3px 9px"
+              aria-label="Retry from notice" testId=`msg-retry-${msg.id}`
+              text "Retry" font-size="0.6875rem"
+      else
+        row align-items="flex-start" gap=10 padding="6px 12px" testId=`msg-assistant-${msg.id}`
+          column width=24 height=24 border-radius=12 align-items="center" justify-content="center"
+            background-color="surface.selected" flex-shrink=0
+            image "symbol:sparkles"
+          column flex=1 min-width=0 gap=4
+            row align-items="center" gap=8
+              text (msg.author != "" ? msg.author : "ND Assistant") font-size="0.71875rem" font-weight=600 color="text.primary"
+              if msg.timestampLabel != ""
+                text msg.timestampLabel font-size="0.65625rem" color="text.faint"
+            text msg.content white-space="pre-line" overflow-wrap="anywhere"
+              font-size="0.8125rem" line-height=1.55 color="text.primary"
+            row gap=6
+              button press=onQuote(msg.content) buttonStyle="plain" padding="2px 6px"
+                aria-label="Quote reply in composer" testId=`msg-quote-${msg.id}`
+                text "Follow up" font-size="0.6875rem" color="text.secondary"
+
+component DiffReviewPane
+  props
+    doc: NdDiffDocument
+    diffPath: string
+    diffStaged: bool
+    diffMode: string
+    comments: ChatDiffComment[]
+    onSetMode: action
+    onLoadPath: action
+    onOpenFile: action
+    onAddComment: action
+    onDeleteComment: action
+    onSendFeedback: action
+    onClose: action
+  state pathDraft = ""
+  state selectedLine = ""
+  state commentDraft = ""
+  action editPath(v: string)
+    pathDraft = v
+  action submitPath
+    if pathDraft.trim() != ""
+      onLoadPath(pathDraft.trim(), diffStaged)
+  action toggleStaged
+    if diffPath != ""
+      onLoadPath(diffPath, not diffStaged)
+  action pickLine(label: string)
+    selectedLine = label
+  action cancelComment
+    selectedLine = ""
+    commentDraft = ""
+  action editComment(v: string)
+    commentDraft = v
+  action submitComment
+    if selectedLine != "" and commentDraft.trim() != ""
+      onAddComment(diffPath != "" ? diffPath : doc.relativePath, selectedLine, commentDraft.trim())
+      selectedLine = ""
+      commentDraft = ""
+  derive activePath = doc.relativePath != "" ? doc.relativePath : diffPath
+  derive hasLines = doc.lines.length > 0
+  view
+    column flex=1 min-height=0 min-width=0 overflow="hidden" background-color="surface.zero"
+      border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+      testId="diff-review-panel"
+      row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=6 padding="6px 10px"
+        background-color="surface.titlebar"
+        border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+        row align-items="center" gap=6 flex="1 1 10rem" min-width=0
+          Badge(label=(diffStaged ? "Staged" : "Diff"), tint=(diffStaged ? some("-exact-system-green") : some("-exact-system-blue")))
+          text (activePath != "" ? activePath : "Diff & Review") font-size="0.75rem" font-weight=600
+            color="text.primary" flex=1 min-width=0 overflow="hidden" text-overflow="ellipsis" white-space="nowrap"
+          if hasLines
+            text `+${doc.additions}` font-size="0.6875rem" font-family="monospace" color="status.success"
+            text `-${doc.deletions}` font-size="0.6875rem" font-family="monospace" color="status.danger"
+        row align-items="center" gap=4 flex-wrap="wrap" min-width=0
+          button press=toggleStaged buttonStyle="plain" padding="3px 7px" min-height="1.5rem" disabled=(activePath == "")
+            aria-label="Toggle staged diff" testId="diff-toggle-staged"
+            text (diffStaged ? "Unstaged" : "Staged") font-size="0.6875rem"
+          row border-width=1 border-style="solid" border-color="border.soft" border-radius=6 padding=2 gap=2 background-color="surface.card"
+            button press=onSetMode("unified") buttonStyle=(diffMode == "unified" ? "bordered" : "plain")
+              padding="2px 7px" min-height="1.5rem" aria-pressed=(diffMode == "unified") testId="diff-mode-unified"
+              text "Unified" font-size="0.6875rem"
+            button press=onSetMode("split") buttonStyle=(diffMode == "split" ? "bordered" : "plain")
+              padding="2px 7px" min-height="1.5rem" aria-pressed=(diffMode == "split") testId="diff-mode-split"
+              text "Split" font-size="0.6875rem"
+          if activePath != ""
+            button press=onOpenFile(activePath) buttonStyle="plain" padding="3px 7px" min-height="1.5rem"
+              aria-label="Open file in explorer" testId="diff-open-file"
+              text "Open" font-size="0.6875rem"
+          button press=onClose buttonStyle="plain" padding=4 min-width="1.5rem" min-height="1.5rem"
+            aria-label="Close diff review" testId="diff-close"
+            image "symbol:close"
+
+      row align-items="center" flex-wrap="wrap" gap=6 padding="6px 10px"
+        border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+        background-color="surface.card"
+        input value=pathDraft input=editPath submit=submitPath flex=1 min-width=0
+          placeholder="Inspect relative file path (e.g. src/renderer/src/App.tsx)…"
+          aria-label="Diff file path" testId="diff-path-input"
+          padding="4px 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.soft"
+          background-color="surface.inset" font-size="0.71875rem" font-family="monospace" color="text.primary"
+        button press=submitPath disabled=(pathDraft.trim() == "") buttonStyle="bordered" padding="4px 10px"
+          aria-label="Load file diff" testId="diff-load-btn"
+          text "Load diff" font-size="0.71875rem"
+
+      if selectedLine != ""
+        column padding="8px 10px" gap=6 background-color="surface.card"
+          border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+          testId="diff-inline-comment-composer"
+          row align-items="center" justify-content="space-between" gap=8
+            text `Review note on ${selectedLine}` font-size="0.71875rem" font-weight=600 color="status.info"
+            button press=cancelComment buttonStyle="plain" min-width="1.5rem" min-height="1.5rem"
+              aria-label="Cancel review comment" testId="diff-comment-cancel"
+              image "symbol:close"
+          textarea value=commentDraft input=editComment rows=2
+            placeholder="Write review feedback for the agent…"
+            aria-label="Inline diff review comment" testId="diff-comment-input"
+            padding="6px 8px" border-radius=6 border-width=1 border-style="solid" border-color="border.strong"
+            background-color="surface.inset" font-size="0.75rem" color="text.primary"
+          row justify-content="flex-end" gap=6
+            button press=cancelComment buttonStyle="plain" padding="3px 8px"
+              text "Cancel" font-size="0.6875rem"
+            button press=submitComment disabled=(commentDraft.trim() == "") buttonStyle="filled" padding="3px 10px"
+              testId="diff-comment-add"
+              text "Add comment" font-size="0.6875rem"
+
+      if comments.length > 0
+        column padding="8px 10px" gap=6 background-color="surface.sidebar"
+          border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+          testId="diff-comments-list"
+          row align-items="center" justify-content="space-between" gap=8
+            text `${comments.length} ${comments.length == 1 ? "review comment" : "review comments"}` font-size="0.71875rem" font-weight=600 color="text.primary"
+            button press=onSendFeedback buttonStyle="bordered-prominent" padding="3px 9px"
+              aria-label="Send review comments to chat" testId="diff-send-feedback"
+              text "Send feedback to Chat" font-size="0.6875rem"
+          for c in comments key=c.id
+            row align-items="flex-start" justify-content="space-between" gap=8 padding="6px 8px"
+              border-radius=6 border-width=1 border-style="solid" border-color="border.soft"
+              background-color="surface.card" testId=`diff-comment-${c.id}`
+              column flex=1 min-width=0 gap=2
+                text `${c.path} · ${c.lineLabel}` font-size="0.65625rem" font-family="monospace" color="status.info"
+                text c.body font-size="0.75rem" color="text.primary" white-space="pre-wrap"
+              button press=onDeleteComment(c.id) buttonStyle="plain" padding=3
+                min-width="1.5rem" min-height="1.5rem"
+                aria-label=`Delete comment ${c.lineLabel}` testId=`diff-comment-delete-${c.id}`
+                image "symbol:delete"
+
+      if not hasLines
+        column flex=1 min-height=0 padding=16
+          EmptyState(
+            symbol="symbol:document",
+            title=(activePath != "" ? "No textual changes" : "No diff open"),
+            message=(activePath != "" ? `No diff hunks returned for ${activePath}.` : "Pick a changed file from Source Control or load a path above.")
+          )
+      else
+        scroll flex=1 min-height=0 min-width=0 overflow-x="auto" background-color="surface.zero"
+          for line in doc.lines key=`${line.kind}:${line.oldLine}:${line.newLine}:${line.text.slice(0, 24)}`
+            if diffMode == "split"
+              row align-items="flex-start" gap=0 padding="2px 8px"
+                border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+                background-color=(line.kind == "hunk" or line.kind == "meta" ? "surface.sidebar" : "transparent")
+                button press=pickLine(line.newLine != "" ? `L${line.newLine}` : line.oldLine != "" ? `L${line.oldLine} (old)` : `Hunk ${line.text.slice(0, 20)}`)
+                  buttonStyle="plain" padding="1px 4px" min-width="1.5rem" min-height="1.5rem"
+                  aria-label=`Add review comment on line ${line.newLine != "" ? line.newLine : line.oldLine}`
+                  testId=`diff-comment-btn-${line.kind}-${line.oldLine}-${line.newLine}`
+                  image "symbol:add"
+                row flex=1 min-width=0 gap=6 padding="0 6px" overflow-x="auto"
+                  border-right-width=1 border-right-style="solid" border-right-color="border.soft"
+                  text line.oldLine width="2.125rem" text-align="right" font-size="0.65625rem" font-family="monospace" color="text.faint" flex-shrink=0
+                  text (line.kind == "remove" ? `-${line.text}` : line.kind == "context" ? ` ${line.text}` : line.kind == "hunk" or line.kind == "meta" ? line.text : "")
+                    font-size="0.71875rem" font-family="monospace" white-space="pre"
+                    color=(line.kind == "remove" ? "status.danger" : line.kind == "hunk" ? "status.info" : "text.soft")
+                row flex=1 min-width=0 gap=6 padding="0 6px" overflow-x="auto"
+                  text line.newLine width="2.125rem" text-align="right" font-size="0.65625rem" font-family="monospace" color="text.faint" flex-shrink=0
+                  text (line.kind == "add" ? `+${line.text}` : line.kind == "context" ? ` ${line.text}` : "")
+                    font-size="0.71875rem" font-family="monospace" white-space="pre"
+                    color=(line.kind == "add" ? "status.success" : "text.soft")
+            else
+              row align-items="flex-start" gap=6 padding="2px 8px" width="max-content" min-width="100%"
+                background-color=(line.kind == "hunk" or line.kind == "meta" ? "surface.sidebar" : "transparent")
+                button press=pickLine(line.newLine != "" ? `L${line.newLine}` : line.oldLine != "" ? `L${line.oldLine} (old)` : `Hunk ${line.text.slice(0, 20)}`)
+                  buttonStyle="plain" padding="1px 4px" min-width="1.5rem" min-height="1.5rem"
+                  aria-label=`Add review comment on line ${line.newLine != "" ? line.newLine : line.oldLine}`
+                  testId=`diff-comment-btn-${line.kind}-${line.oldLine}-${line.newLine}`
+                  image "symbol:add"
+                text line.oldLine width="2rem" text-align="right" font-size="0.65625rem" font-family="monospace" color="text.faint" flex-shrink=0
+                text line.newLine width="2rem" text-align="right" font-size="0.65625rem" font-family="monospace" color="text.faint" flex-shrink=0
+                text (line.kind == "add" ? `+${line.text}` : line.kind == "remove" ? `-${line.text}` : line.kind == "context" ? ` ${line.text}` : line.text)
+                  font-size="0.71875rem" font-family="monospace" white-space="pre"
+                  color=(line.kind == "add" ? "status.success" : line.kind == "remove" ? "status.danger" : line.kind == "hunk" ? "status.info" : "text.soft")

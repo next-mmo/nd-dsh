@@ -1,0 +1,6 @@
+{
+  "projects": [
+    { "id": "demo-a", "name": "Demo A", "path": "./demo-proj", "store": "local_1", "watch": true },
+    { "id": "demo-b", "path": "./missing-proj" }
+  ]
+}

@@ -1,0 +1,437 @@
+// Shell, navigation, workspace/project sidebar, explorer, and file viewer components.
+// Owned by @exact-ui-shell.
+
+use EmptyState, Badge from "exact:content"
+use NdCompany, NdProject, NdWorkspace, NdWorkspaceEntry, NdWorkspaceFile, NdHarnessStatus from "./shapes.contract"
+
+fn parentDirOf(dir: string): string =
+  dir == "" or dir == "." ? "." : (dir.split("/").length <= 1 ? "." : dir.split("/").slice(0, -1).join("/"))
+
+fn entryIconSymbol(kind: string, ext: string): string =
+  kind == "directory" ? "symbol:layers" : (ext == "md" or ext == "txt" ? "symbol:article" : "symbol:document")
+
+fn harnessLabel(state: string): string =
+  state == "ready" ? "Ready" : state == "running" ? "Running" : state == "starting" ? "Starting" : state == "error" ? "Error" : "Offline"
+
+fn harnessDotColor(state: string): string =
+  state == "ready" or state == "running" ? "accent.primary" : state == "starting" ? "status.info" : state == "error" ? "status.danger" : "text.faint"
+
+fn fileBaseName(path: string): string =
+  match path.split("/").at(-1) { case some(n) => n, case none => path }
+
+component ShellHeader
+  props
+    workspaceProfile: string
+    codingSurface: string
+    activeView: string
+    themeMode: string
+    sessionsCollapsed: bool
+    workspaceCollapsed: bool
+    sidebarDrawerOpen: bool
+    needsYouCount: number
+    activeCompanyId: string
+    activeProjectId: string
+    workspace: NdWorkspace
+    companies: NdCompany[]
+    projects: NdProject[]
+    harness: NdHarnessStatus
+    onToggleSessions: action
+    onToggleWorkspace: action
+    onToggleSidebarDrawer: action
+    onSelectProfile: action
+    onSelectSurface: action
+    onSelectView: action
+    onSelectTheme: action
+    onSwitchCompany: action
+    onOpenCreateCompany: action
+    onOpenRemoveCompany: action
+    onSwitchProject: action
+    onManageOrg: action
+  derive isGeneral = workspaceProfile == "general"
+  derive isCoding = workspaceProfile == "coding"
+  derive subtitleText = isGeneral ? "Create, learn, and explore" : (workspace.selectedByUser ? `${workspace.name} · Build, debug, and ship` : "Build, debug, and ship")
+  view
+    header appearance="none" display="flex" flex-direction="column" gap=6 padding="6px 12px"
+      background-color="surface.titlebar"
+      border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+      row display="flex" align-items="center" justify-content="space-between" gap=10 flex-wrap="wrap"
+        // Left cluster: sidebar toggles, ND mark, profile switch, surface switch, title
+        row display="flex" align-items="center" gap=8 min-width=0 flex-wrap="wrap"
+          button press=onToggleSidebarDrawer aria-label=(sidebarDrawerOpen ? "Hide workspace sidebar" : "Show workspace sidebar")
+            aria-pressed=sidebarDrawerOpen testId="toggle-workspace-sidebar"
+            display="flex" align-items="center" justify-content="center"
+            width=28 height=28 border-radius=7 border-width=1 border-style="solid"
+            border-color=(sidebarDrawerOpen ? "border.strong" : "border.soft")
+            background-color=(sidebarDrawerOpen ? "surface.selected" : "surface.card")
+            image "symbol:list" width=14 height=14 color="text.soft"
+          button press=onToggleSessions aria-label=(sessionsCollapsed ? "Expand sessions sidebar" : "Collapse sessions sidebar")
+            aria-pressed=(not sessionsCollapsed) testId="toggle-sessions"
+            display="flex" align-items="center" justify-content="center"
+            width=28 height=28 border-radius=7 border-width=1 border-style="solid"
+            border-color="border.soft" background-color="surface.card"
+            image "symbol:reorder" width=14 height=14 color="text.soft"
+          box min-width="1.75rem" min-height="1.75rem" padding="0.1875rem 0.375rem" border-radius=8 display="flex" align-items="center" justify-content="center"
+            background-color="accent.badge"
+            text "ND" font-size="0.6875rem" font-weight=700 color="accent.on"
+          row role="radiogroup" aria-label="Workspace profile" display="flex" align-items="center" gap=2 padding=2
+            border-radius=8 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.track"
+            button role="radio" aria-checked=isGeneral press=onSelectProfile("general") testId="profile-general"
+              min-height=24 padding="2px 8px" border-radius=6 border-width=1 border-style="solid"
+              border-color=(isGeneral ? "border.strong" : "transparent")
+              background-color=(isGeneral ? "surface.thumb" : "transparent")
+              color=(isGeneral ? "text.primary" : "text.secondary")
+              text "GENERAL" font-size="0.6875rem" font-weight=600
+            button role="radio" aria-checked=isCoding press=onSelectProfile("coding") testId="profile-coding"
+              min-height=24 padding="2px 8px" border-radius=6 border-width=1 border-style="solid"
+              border-color=(isCoding ? "border.strong" : "transparent")
+              background-color=(isCoding ? "surface.thumb" : "transparent")
+              color=(isCoding ? "text.primary" : "text.secondary")
+              text "CODING" font-size="0.6875rem" font-weight=600
+          if isCoding
+            row role="radiogroup" aria-label="Coding surface" display="flex" align-items="center" gap=2 padding=2
+              border-radius=8 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.track"
+              button role="radio" aria-checked=(codingSurface == "workbench") press=onSelectSurface("workbench") testId="surface-workbench"
+                min-height=24 padding="2px 8px" border-radius=6 border-width=1 border-style="solid"
+                border-color=(codingSurface == "workbench" ? "border.strong" : "transparent")
+                background-color=(codingSurface == "workbench" ? "surface.thumb" : "transparent")
+                color=(codingSurface == "workbench" ? "text.primary" : "text.secondary")
+                text "ND" font-size="0.6875rem" font-weight=600
+              button role="radio" aria-checked=(codingSurface == "dsh") press=onSelectSurface("dsh") testId="surface-dsh"
+                min-height=24 padding="2px 8px" border-radius=6 border-width=1 border-style="solid"
+                border-color=(codingSurface == "dsh" ? "border.strong" : "transparent")
+                background-color=(codingSurface == "dsh" ? "surface.thumb" : "transparent")
+                color=(codingSurface == "dsh" ? "text.primary" : "text.secondary")
+                text "DSH" font-size="0.6875rem" font-weight=600
+          column min-width=0
+            text "ND-DSH" role="heading" aria-level=1 font-size="0.8125rem" font-weight=700 color="text.primary"
+            text subtitleText font-size="0.6875rem" color="text.faint" line-clamp=1
+
+        // Center cluster: primary view navigation pill
+        nav aria-label="ND-DSH navigation" display="flex" align-items="center" justify-content="center"
+          row display="flex" align-items="center" gap=2 padding=3 border-radius=999 flex-wrap="wrap"
+            border-width=1 border-style="solid" border-color="border.soft" background-color="surface.track"
+            NavPillButton(id="home", label="Personal", symbol="symbol:home", active=(codingSurface == "workbench" and activeView == "home"), onPick=onSelectView)
+            NavPillButton(id="company", label="Company", symbol="symbol:people", active=(codingSurface == "workbench" and activeView == "company"), onPick=onSelectView)
+            NavPillButton(id="agent", label="Agent", symbol="symbol:sparkles", active=(codingSurface == "workbench" and activeView == "agent"), onPick=onSelectView)
+            NavPillButton(id="design", label="Design", symbol="symbol:pencil", active=(codingSurface == "workbench" and activeView == "design"), onPick=onSelectView)
+            if isCoding
+              NavPillButton(id="qa", label="QA", symbol="symbol:checkmark", active=(codingSurface == "workbench" and activeView == "qa"), onPick=onSelectView)
+            NavPillButton(id="extensions", label="Extensions", symbol="symbol:package", active=(codingSurface == "workbench" and activeView == "extensions"), onPick=onSelectView)
+            NavPillButton(id="router", label="ND Router", symbol="symbol:layers", active=(codingSurface == "workbench" and activeView == "router"), onPick=onSelectView)
+            NavPillButton(id="settings", label="Settings", symbol="symbol:settings", active=(codingSurface == "workbench" and activeView == "settings"), onPick=onSelectView)
+
+        // Right cluster: Needs you, SYNC badge, Theme switcher, Harness dot, Workspace collapse
+        row display="flex" align-items="center" gap=8 flex-wrap="wrap"
+          if needsYouCount > 0
+            button press=onSelectView("company") aria-label=`Needs you: ${needsYouCount} ${needsYouCount == 1 ? "item" : "items"} waiting` testId="needs-you-badge"
+              display="flex" align-items="center" gap=6 min-height=26 padding="2px 10px" border-radius=999
+              border-width=1 border-style="solid" border-color="status.warning" background-color="surface.card"
+              text "Needs you" font-size="0.75rem" font-weight=600 color="status.warning"
+              text `${needsYouCount}` font-size="0.6875rem" font-weight=700 color="status.warning"
+          if workspace.binding == "project"
+            Badge(label="SYNC", tint=some("accent.badge"))
+          select value=themeMode change=onSelectTheme aria-label="Theme" testId="theme-select"
+            min-height=26 padding="2px 8px" border-radius=7 font-size="0.75rem"
+            border-width=1 border-style="solid" border-color="border.soft"
+            background-color="surface.card" color="text.primary"
+            option "System" value="system"
+            option "Light" value="light"
+            option "Dark" value="dark"
+          row display="flex" align-items="center" gap=5 padding="2px 8px" min-height=26 border-radius=999
+            border-width=1 border-style="solid" border-color="border.soft" background-color="surface.card"
+            testId="harness-status"
+            box width=7 height=7 border-radius=999 background-color=harnessDotColor(harness.state)
+            text harnessLabel(harness.state) font-size="0.6875rem" color="text.secondary"
+          button press=onToggleWorkspace aria-label=(workspaceCollapsed ? "Expand workspace pane" : "Collapse workspace pane")
+            aria-pressed=(not workspaceCollapsed) testId="toggle-workspace-pane"
+            display="flex" align-items="center" justify-content="center"
+            width=28 height=28 border-radius=7 border-width=1 border-style="solid"
+            border-color="border.soft" background-color="surface.card"
+            image "symbol:chooser" width=14 height=14 color="text.soft"
+
+      // Second row: Company & Project Context Bar
+      row display="flex" align-items="center" gap=8 flex-wrap="wrap" padding-top=2
+        row display="flex" align-items="center" gap=6
+          text "COMPANY" font-size="0.625rem" font-weight=700 color="text.secondary"
+          select value=activeCompanyId change=onSwitchCompany aria-label="Switch company" testId="company-select"
+            min-height=26 padding="2px 8px" border-radius=7 font-size="0.75rem"
+            border-width=1 border-style="solid" border-color="border.soft"
+            background-color="surface.card" color="text.primary"
+            for c in companies key=c.id
+              option c.name value=c.id
+        button press=onOpenCreateCompany aria-label="New company" testId="new-company-btn"
+          min-height=26 padding="2px 10px" border-radius=7 border-width=1 border-style="solid"
+          border-color="border.soft" background-color="surface.card" color="text.primary"
+          text "+ New" font-size="0.75rem" font-weight=500
+        if activeCompanyId != ""
+          button press=onOpenRemoveCompany aria-label="Remove active company" testId="remove-company-btn"
+            display="flex" align-items="center" justify-content="center"
+            width=26 height=26 border-radius=7 border-width=1 border-style="solid"
+            border-color="border.soft" background-color="surface.card"
+            image "symbol:delete" width=13 height=13 color="text.faint"
+        box width=1 height=14 background-color="border.soft"
+        row display="flex" align-items="center" gap=6
+          text "PROJECT" font-size="0.625rem" font-weight=700 color="text.secondary"
+          select value=activeProjectId change=onSwitchProject aria-label="Switch project" testId="project-select"
+            min-height=26 padding="2px 8px" border-radius=7 font-size="0.75rem"
+            border-width=1 border-style="solid" border-color="border.soft"
+            background-color="surface.card" color="text.primary"
+            option "Personal" value="__personal__"
+            for p in projects key=p.id
+              option p.name value=p.id
+        button press=onManageOrg aria-label="Manage organization" testId="manage-org-btn"
+          min-height=26 padding="2px 10px" border-radius=7 border-width=1 border-style="solid"
+          border-color="border.soft" background-color="surface.card" color="text.primary"
+          text "Manage" font-size="0.75rem" font-weight=500
+        if workspace.branch != ""
+          Badge(label=workspace.branch, tint=none)
+
+component WorkspaceSidebar
+  props
+    savedWorkspaces: NdWorkspace[]
+    activeWorkspaceRoot: string
+    projects: NdProject[]
+    activeProjectId: string
+    onOpenSavedWorkspace: action
+    onSelectProject: action
+  view
+    aside width="14rem" min-width="11rem" display="flex" flex-direction="column"
+      background-color="surface.sidebar"
+      border-right-width=1 border-right-style="solid" border-right-color="border.soft"
+      testId="workspace-sidebar"
+      row display="flex" align-items="center" justify-content="space-between" min-height=38 padding="4px 12px"
+        border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+        text "WORKSPACES" font-size="0.6875rem" font-weight=700 color="text.secondary"
+        Badge(label=`${savedWorkspaces.length}`, tint=none)
+      scroll flex=1 min-height=0 padding=8
+        column gap=12
+          column gap=4
+            text "PINNED FOLDERS" font-size="0.625rem" font-weight=700 color="text.faint" padding="0 6px"
+            if savedWorkspaces.length == 0
+              text "No saved workspaces yet." font-size="0.75rem" color="text.faint" padding="4px 6px"
+            else
+              for ws in savedWorkspaces key=ws.id
+                button press=onOpenSavedWorkspace(ws.id) testId=`workspace-item-${ws.id}`
+                  aria-pressed=(ws.root == activeWorkspaceRoot)
+                  display="flex" align-items="center" gap=8 padding="6px 8px" border-radius=7
+                  border-width=1 border-style="solid"
+                  border-color=(ws.root == activeWorkspaceRoot ? "accent.primary" : "transparent")
+                  background-color=(ws.root == activeWorkspaceRoot ? "surface.selected" : "transparent")
+                  color=(ws.root == activeWorkspaceRoot ? "text.selected" : "text.soft")
+                  image "symbol:layers" width=13 height=13
+                  column flex=1 min-width=0 align-items="flex-start"
+                    text ws.name font-size="0.75rem" font-weight=600 line-clamp=1
+                    text ws.root font-size="0.625rem" color="text.faint" line-clamp=1
+          column gap=4
+            text "PROJECTS" font-size="0.625rem" font-weight=700 color="text.faint" padding="0 6px"
+            button press=onSelectProject("__personal__") testId="sidebar-project-personal"
+              aria-pressed=(activeProjectId == "__personal__")
+              display="flex" align-items="center" gap=8 padding="6px 8px" border-radius=7
+              border-width=1 border-style="solid"
+              border-color=(activeProjectId == "__personal__" ? "accent.primary" : "transparent")
+              background-color=(activeProjectId == "__personal__" ? "surface.selected" : "transparent")
+              color=(activeProjectId == "__personal__" ? "text.selected" : "text.soft")
+              image "symbol:home" width=13 height=13
+              text "Personal" font-size="0.75rem" font-weight=500
+            for proj in projects key=proj.id
+              button press=onSelectProject(proj.id) testId=`sidebar-project-${proj.id}`
+                aria-pressed=(proj.id == activeProjectId)
+                display="flex" align-items="center" justify-content="space-between" gap=6 padding="6px 8px" border-radius=7
+                border-width=1 border-style="solid"
+                border-color=(proj.id == activeProjectId ? "accent.primary" : "transparent")
+                background-color=(proj.id == activeProjectId ? "surface.selected" : "transparent")
+                color=(proj.id == activeProjectId ? "text.selected" : "text.soft")
+                row display="flex" align-items="center" gap=6 min-width=0 flex=1
+                  image "symbol:document" width=13 height=13
+                  text proj.name font-size="0.75rem" font-weight=500 line-clamp=1
+                text proj.status font-size="0.625rem" color="text.faint" flex-shrink=0
+
+component ExplorerPanel
+  props
+    workspace: NdWorkspace
+    activeTab: string
+    entries: NdWorkspaceEntry[]
+    currentDir: string
+    searchQuery: string
+    searchResults: NdWorkspaceEntry[]
+    searching: bool
+    selectedPath: string
+    onSelectTab: action
+    onNavigateDir: action
+    onOpenFile: action
+    onRefreshFiles: action
+    onSearchInput: action
+  slot
+  derive headerTitle = activeTab == "files" ? "EXPLORER" : activeTab == "search" ? "SEARCH" : "SOURCE CONTROL"
+  derive hasParentDir = currentDir != "" and currentDir != "."
+  view
+    aside display="flex" flex-direction="column" width="100%" height="100%" min-width=0 overflow="hidden"
+      background-color="surface.sidebar" testId="explorer-panel"
+      row display="flex" align-items="center" justify-content="space-between" min-height=38 padding="4px 8px" gap=4
+        border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+        text headerTitle font-size="0.6875rem" font-weight=700 color="text.secondary" line-clamp=1
+        row role="tablist" aria-label="Explorer modes" display="flex" align-items="center" gap=2 padding=2 flex-shrink=0
+          border-radius=8 border-width=1 border-style="solid" border-color="border.soft" background-color="surface.track"
+          button role="tab" aria-selected=(activeTab == "files") aria-label="Explorer" press=onSelectTab("files")
+            testId="explorer-tab-files" width=26 height=26 box-sizing="border-box" border-radius=6 border-width=1 border-style="solid"
+            display="flex" align-items="center" justify-content="center"
+            border-color=(activeTab == "files" ? "border.strong" : "transparent")
+            background-color=(activeTab == "files" ? "surface.thumb" : "transparent")
+            image "symbol:document" width=13 height=13 color=(activeTab == "files" ? "text.primary" : "text.secondary")
+          button role="tab" aria-selected=(activeTab == "search") aria-label="Search" press=onSelectTab("search")
+            testId="explorer-tab-search" width=26 height=26 box-sizing="border-box" border-radius=6 border-width=1 border-style="solid"
+            display="flex" align-items="center" justify-content="center"
+            border-color=(activeTab == "search" ? "border.strong" : "transparent")
+            background-color=(activeTab == "search" ? "surface.thumb" : "transparent")
+            image "symbol:search" width=13 height=13 color=(activeTab == "search" ? "text.primary" : "text.secondary")
+          button role="tab" aria-selected=(activeTab == "git") aria-label="Source Control" press=onSelectTab("git")
+            testId="explorer-tab-git" width=26 height=26 box-sizing="border-box" border-radius=6 border-width=1 border-style="solid"
+            display="flex" align-items="center" justify-content="center"
+            border-color=(activeTab == "git" ? "border.strong" : "transparent")
+            background-color=(activeTab == "git" ? "surface.thumb" : "transparent")
+            image "symbol:activity" width=13 height=13 color=(activeTab == "git" ? "text.primary" : "text.secondary")
+
+      if activeTab == "files"
+        row display="flex" align-items="center" justify-content="space-between" min-height=32 padding="2px 8px" gap=4
+          border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+          row display="flex" align-items="center" gap=6 min-width=0 flex=1
+            if hasParentDir
+              button press=onNavigateDir(parentDirOf(currentDir)) aria-label="Parent folder" testId="explorer-up-btn"
+                display="flex" align-items="center" justify-content="center" flex-shrink=0
+                width=24 height=24 border-radius=5 background-color="surface.card"
+                image "symbol:back" width=12 height=12 color="text.soft"
+            text (workspace.selectedByUser ? (hasParentDir ? `${workspace.name}/${currentDir}` : workspace.name.toUpperCase()) : "NO WORKSPACE")
+              font-size="0.6875rem" font-weight=700 color="text.soft" line-clamp=1
+          button press=onRefreshFiles aria-label="Refresh files" testId="explorer-refresh-btn"
+            display="flex" align-items="center" justify-content="center" flex-shrink=0
+            width=26 height=26 border-radius=5 background-color="transparent"
+            image "symbol:refresh" width=13 height=13 color="text.faint"
+        scroll flex=1 min-height=0 padding="4px 6px"
+          if not workspace.selectedByUser
+            EmptyState(symbol="symbol:document", title="No project selected", message="Select a saved workspace or project to browse its files.")
+          else if entries.length == 0
+            EmptyState(symbol="symbol:document", title="Folder is empty", message="No files found in this directory.")
+          else
+            column gap=2
+              for entry in entries key=entry.relativePath
+                if entry.kind == "directory"
+                  button press=onNavigateDir(entry.relativePath) testId=`explorer-dir-${entry.name}`
+                    display="flex" align-items="center" gap=6 min-height=26 padding="2px 6px" border-radius=6 min-width=0
+                    background-color="transparent" color="text.soft"
+                    image "symbol:forward-chevron" width=11 height=11 color="text.faint" flex-shrink=0
+                    image "symbol:layers" width=13 height=13 color="status.warning" flex-shrink=0
+                    text entry.name font-size="0.78125rem" line-clamp=1 flex=1 min-width=0
+                else
+                  button press=onOpenFile(entry.relativePath) testId=`explorer-file-${entry.name}`
+                    aria-pressed=(selectedPath == entry.relativePath)
+                    display="flex" align-items="center" gap=6 min-height=26 padding="2px 6px" border-radius=6 min-width=0
+                    background-color=(selectedPath == entry.relativePath ? "surface.selected" : "transparent")
+                    color=(selectedPath == entry.relativePath ? "text.selected" : "text.soft")
+                    image entryIconSymbol(entry.kind, entry.extension) width=13 height=13 color="accent.primary" flex-shrink=0
+                    text entry.name font-size="0.78125rem" font-weight=(selectedPath == entry.relativePath ? 600 : 400) line-clamp=1 flex=1 min-width=0
+                    if entry.sizeLabel != ""
+                      text entry.sizeLabel font-size="0.625rem" color="text.faint" flex-shrink=0
+
+      else if activeTab == "search"
+        column flex=1 min-height=0 gap=8 padding=10 min-width=0
+          input type="search" value=searchQuery input=onSearchInput placeholder="Search files" aria-label="Search files"
+            testId="explorer-search-input" height=30 width="100%" box-sizing="border-box" padding="0 10px" border-radius=8
+            border-width=1 border-style="solid" border-color="border.strong"
+            background-color="surface.inset" color="text.primary" font-size="0.78125rem"
+          if not workspace.selectedByUser
+            text "Open a workspace to search files." font-size="0.6875rem" color="text.faint"
+          else if searchQuery.trim() == ""
+            text "Type a filename or path to search." font-size="0.6875rem" color="text.faint"
+          else if searching
+            text "Searching..." font-size="0.6875rem" color="text.faint"
+          else if searchResults.length == 0
+            text "No matching files." font-size="0.6875rem" color="text.faint"
+          scroll flex=1 min-height=0
+            column gap=2
+              for item in searchResults key=item.relativePath
+                if item.kind == "directory"
+                  button press=onNavigateDir(item.relativePath) testId=`search-result-${item.name}`
+                    display="flex" align-items="center" gap=8 padding="5px 6px" border-radius=6 min-width=0
+                    background-color="transparent" color="text.soft"
+                    image entryIconSymbol(item.kind, item.extension) width=13 height=13 color="status.warning" flex-shrink=0
+                    text item.relativePath font-size="0.75rem" line-clamp=1 flex=1 min-width=0
+                    text item.kind font-size="0.625rem" color="text.faint" flex-shrink=0
+                else
+                  button press=onOpenFile(item.relativePath) testId=`search-result-${item.name}`
+                    display="flex" align-items="center" gap=8 padding="5px 6px" border-radius=6 min-width=0
+                    background-color="transparent" color="text.soft"
+                    image entryIconSymbol(item.kind, item.extension) width=13 height=13 color="accent.primary" flex-shrink=0
+                    text item.relativePath font-size="0.75rem" line-clamp=1 flex=1 min-width=0
+                    text item.kind font-size="0.625rem" color="text.faint" flex-shrink=0
+
+      else
+        column flex=1 min-height=0 overflow="hidden" min-width=0
+          children
+
+component FileViewerPane
+  props
+    openPaths: string[]
+    selectedPath: string
+    activeFile: NdWorkspaceFile
+    filePending: bool
+    onSelectTab: action
+    onCloseTab: action
+    onAskAgentAboutFile: action
+  view
+    column flex=1 min-width=0 min-height=0 background-color="surface.zero" testId="file-viewer-pane"
+      if openPaths.length > 0
+        row display="flex" align-items="stretch" min-height=34 border-bottom-width=1 border-bottom-style="solid"
+          border-bottom-color="border.soft" background-color="surface.sidebar" overflow="auto"
+          for tabPath in openPaths key=tabPath
+            row display="flex" align-items="center" gap=6 padding="4px 8px" flex-shrink=0
+              border-right-width=1 border-right-style="solid" border-right-color="border.soft"
+              background-color=(tabPath == selectedPath ? "surface.zero" : "transparent")
+              button press=onSelectTab(tabPath) testId=`file-tab-${fileBaseName(tabPath)}`
+                display="flex" align-items="center" gap=5 min-height=24 background-color="transparent"
+                color=(tabPath == selectedPath ? "text.primary" : "text.soft")
+                image "symbol:document" width=12 height=12 color="accent.primary"
+                text fileBaseName(tabPath) font-size="0.75rem" font-weight=(tabPath == selectedPath ? 600 : 400)
+              button press=onCloseTab(tabPath) aria-label=`Close ${tabPath}` testId=`close-tab-${fileBaseName(tabPath)}`
+                display="flex" align-items="center" justify-content="center"
+                min-width="1.5rem" min-height="1.5rem" padding="0.125rem 0.25rem" border-radius=999 background-color="transparent" color="text.faint"
+                text "×" font-size="0.75rem"
+      if selectedPath == ""
+        column flex=1 min-height=0 align-items="center" justify-content="center" padding=24
+          EmptyState(symbol="symbol:document", title="No file open", message="Choose a file from the Explorer on the right to inspect its contents.")
+      else if filePending and activeFile.relativePath != selectedPath
+        column flex=1 min-height=0 align-items="center" justify-content="center" padding=24 gap=8
+          progress aria-label="Loading file"
+          text `Loading ${selectedPath}...` font-size="0.75rem" color="text.faint"
+      else
+        column flex=1 min-height=0
+          row display="flex" align-items="center" justify-content="space-between" padding="6px 12px" gap=8 flex-wrap="wrap"
+            border-bottom-width=1 border-bottom-style="solid" border-bottom-color="border.soft"
+            background-color="surface.card"
+            row display="flex" align-items="center" gap=8 min-width=0 flex=1
+              text activeFile.relativePath font-size="0.75rem" font-weight=600 color="text.soft" line-clamp=1 testId="active-file-path"
+              if activeFile.language != ""
+                Badge(label=activeFile.language, tint=none)
+              text `${activeFile.lineCount} ${activeFile.lineCount == 1 ? "line" : "lines"}` font-size="0.6875rem" color="text.faint" flex-shrink=0
+            button press=onAskAgentAboutFile(selectedPath) testId="ask-agent-file-btn"
+              min-height=24 padding="2px 10px" border-radius=6 border-width=1 border-style="solid"
+              border-color="border.soft" background-color="surface.thumb" color="text.primary"
+              text "Ask Agent" font-size="0.6875rem" font-weight=600
+          scroll flex=1 min-height=0 padding=14
+            text activeFile.content font-size="0.78125rem" line-height=1.55 color="text.primary" user-select="text" testId="active-file-content"
+
+component NavPillButton
+  props
+    id: string
+    label: string
+    symbol: string
+    active: bool
+    onPick: action
+  view
+    button press=onPick(id) aria-label=label aria-pressed=active testId=`nav-${id}`
+      display="flex" align-items="center" gap=6 min-height=28 padding="2px 12px" border-radius=999
+      border-width=1 border-style="solid"
+      border-color=(active ? "border.strong" : "transparent")
+      background-color=(active ? "surface.thumb" : "transparent")
+      color=(active ? "text.primary" : "text.secondary")
+      image symbol width=14 height=14 color=(active ? "accent.primary" : "text.secondary")
+      text label font-size="0.78125rem" font-weight=(active ? 600 : 500) white-space="nowrap"

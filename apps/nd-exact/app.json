@@ -1,0 +1,35 @@
+{
+  "host": {
+    "web": {},
+    "windows": {
+      "window": {
+        "width": 1024,
+        "height": 720,
+        "minWidth": 360,
+        "minHeight": 500
+      }
+    }
+  },
+  "deploy": {
+    "store": {
+      "web": "0",
+      "windows": "0"
+    }
+  },
+  "$schema": ".exact/checkout/scripts/app.schema.json",
+  "name": "ND-DSH",
+  "short_name": "ND-DSH",
+  "id": "ai.nd.dsh",
+  "start_url": "/",
+  "display": "standalone",
+  "app": {
+    "id": "ai.nd.dsh",
+    "name": "ND-DSH"
+  },
+  "rust": {
+    "data": {
+      "crate": "nd-exact-data",
+      "type": "nd_exact_data::NDDSHApp"
+    }
+  }
+}

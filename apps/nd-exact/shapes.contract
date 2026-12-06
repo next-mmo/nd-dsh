@@ -1,0 +1,217 @@
+// Shared Contract shapes for ND-DSH Exact (`apps/nd-exact`).
+// Owned by @exact-ui-shell; consumed by app.contract, shell.contract,
+// chat.contract, ops.contract, and data/src/lib.rs.
+
+shape NdViewport
+  width: number
+  height: number
+  prefersReducedMotion: bool
+
+shape NdReply
+  ok: bool
+  error: string
+  detail: string
+
+shape NdCompany
+  id: string
+  name: string
+  mission: string
+  status: string
+  autonomyLevel: number
+  projectCount: number
+  taskCount: number
+  agentCount: number
+
+shape NdProject
+  id: string
+  companyId: string
+  name: string
+  objective: string
+  status: string
+  workspacePath: string
+  progress: number
+  branch: string
+
+shape NdWorkspace
+  id: string
+  root: string
+  name: string
+  selectedByUser: bool
+  binding: string
+  companyId: string
+  companyName: string
+  projectId: string
+  projectName: string
+  branch: string
+
+shape NdWorkspaceEntry
+  name: string
+  relativePath: string
+  kind: string
+  extension: string
+  sizeLabel: string
+
+shape NdWorkspaceFile
+  relativePath: string
+  name: string
+  language: string
+  content: string
+  truncated: bool
+  lineCount: number
+
+shape NdHarnessStatus
+  state: string
+  provider: string
+  model: string
+  runtimeVersion: string
+  apiKeyPresent: bool
+  sessionId: string
+
+shape NdShellSnapshot
+  workspaceProfile: string
+  codingSurface: string
+  themeMode: string
+  activeCompanyId: string
+  activeProjectId: string
+  needsYouCount: number
+  workspace: NdWorkspace
+  savedWorkspaces: NdWorkspace[]
+  companies: NdCompany[]
+  projects: NdProject[]
+  harness: NdHarnessStatus
+
+shape NdChatSession
+  id: string
+  title: string
+  engineId: string
+  model: string
+  projectId: string
+  projectName: string
+  running: bool
+  archived: bool
+  updatedLabel: string
+  preview: string
+
+shape NdChatMessage
+  id: string
+  sessionId: string
+  role: string
+  author: string
+  content: string
+  toolName: string
+  toolStatus: string
+  timestampLabel: string
+
+shape NdRouterModel
+  id: string
+  label: string
+  providerId: string
+  providerName: string
+  tier: string
+  available: bool
+
+shape NdDiffHunkLine
+  kind: string
+  oldLine: string
+  newLine: string
+  text: string
+
+shape NdDiffDocument
+  relativePath: string
+  staged: bool
+  additions: number
+  deletions: number
+  lines: NdDiffHunkLine[]
+
+shape NdChatSnapshot
+  activeSessionId: string
+  selectedEngineId: string
+  selectedModelId: string
+  permissionMode: string
+  sessions: NdChatSession[]
+  messages: NdChatMessage[]
+  models: NdRouterModel[]
+  activeDiff: option<NdDiffDocument>
+
+shape NdOrgTask
+  id: string
+  projectId: string
+  title: string
+  status: string
+  priority: string
+  assigneeName: string
+  assigneeKind: string
+  updatedLabel: string
+
+shape NdOrgAgent
+  id: string
+  name: string
+  roleTitle: string
+  engineId: string
+  status: string
+  currentTask: string
+
+shape NdOrgSnapshot
+  companyName: string
+  companyMission: string
+  tasks: NdOrgTask[]
+  agents: NdOrgAgent[]
+  activeRuns: number
+  completedTasks: number
+
+shape NdGitChange
+  path: string
+  status: string
+  staged: bool
+
+shape NdGitStatus
+  repoRoot: string
+  branch: string
+  ahead: number
+  behind: number
+  changes: NdGitChange[]
+  recentCommit: string
+
+shape NdExtensionItem
+  id: string
+  name: string
+  description: string
+  version: string
+  kind: string
+  installed: bool
+  enabled: bool
+  hasWebView: bool
+
+shape NdProviderRoute
+  id: string
+  name: string
+  kind: string
+  baseUrl: string
+  enabled: bool
+  hasApiKey: bool
+  status: string
+  latencyMs: number
+
+shape NdTokenSaverConfig
+  enabled: bool
+  mode: string
+  monthlyBudgetUsd: number
+  estimatedSavedUsd: number
+  tokensSaved: number
+  cacheHitRatePct: number
+
+shape NdHostBridgeItem
+  id: string
+  title: string
+  surfaceKind: string
+  status: string
+  detail: string
+  activeUrl: string
+
+shape NdOpsSnapshot
+  org: NdOrgSnapshot
+  git: NdGitStatus
+  extensions: NdExtensionItem[]
+  providers: NdProviderRoute[]
+  tokenSaver: NdTokenSaverConfig
+  hostBridges: NdHostBridgeItem[]
