@@ -14,7 +14,7 @@ Expected:
 - **Save tokens in ND** is on.
 - Mode is **Automatic**.
 - **Enable for external apps** is off.
-- Accounts shows exactly **Codex** and **Antigravity**.
+- Accounts shows **Codex**.
 - Savings text explains that the visible counter is ND-local; Harness history/tool-result compaction is controlled by the same switch but is not folded into that estimate yet.
 
 ## 2. Built-in demo
@@ -122,17 +122,9 @@ Expected:
 - ND does not ask for an API key.
 - Disconnect uses Codex's native logout and does not affect Antigravity.
 
-## 11. Antigravity OAuth
+## 11. Antigravity sign-in
 
-Click **Connect** for Antigravity.
-
-Expected:
-
-- The system browser opens Google authorization.
-- After approval, the browser shows `Antigravity connected to ND` and can be closed.
-- ND shows Antigravity Connected and displays the Google account email when userinfo is available.
-- Restart ND: on macOS/Windows and Linux with secure keyring storage, the account remains connected. On Linux `basic_text` storage, the credential intentionally does not persist.
-- Treat this as **account connection only** in this beta; Antigravity project/model bootstrap is not exposed as a routing capability yet.
+Verify that Token Saver offers no Antigravity sign-in and that ND Chat lists the dedicated engine when the official CLI is installed.
 
 ## 12. Scope/privacy regression
 

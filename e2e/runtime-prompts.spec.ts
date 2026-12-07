@@ -12,6 +12,10 @@ let launched: LaunchedApp
 
 test.beforeAll(async () => {
   launched = await launchApp()
+  // Wait for the React shell (and <RuntimePrompts>'s IPC listener) to finish
+  // mounting before sending synthetic dsh:event frames; domcontentloaded alone
+  // resolves before the ESM renderer bundle registers window.ndDsh.dsh.onEvent.
+  await expect(launched.page.getByRole('banner')).toBeVisible({ timeout: 15_000 })
   // Only the disposable test app uses this deferred IPC reply. No tool executes.
   await launched.app.evaluate(({ ipcMain }, channel) => {
     const probe: Probe = { requests: [], replies: new Map() }
@@ -27,7 +31,9 @@ test.afterAll(async () => { await closeApp(launched) })
 
 async function emit(frame: DshEventFrame) {
   await launched.app.evaluate(({ BrowserWindow }, { channel, frame }) => {
-    BrowserWindow.getAllWindows()[0]!.webContents.send(channel, frame)
+    const main = BrowserWindow.getAllWindows().find((win) => !win.isDestroyed() && !win.webContents.getURL().includes('#/launcher') && !win.webContents.getURL().includes('#/float'))
+      ?? BrowserWindow.getAllWindows()[0]!
+    main.webContents.send(channel, frame)
   }, { channel: IPC.dshEvent, frame })
 }
 async function reply(rpcId: string, succeed = true) {

@@ -113,13 +113,17 @@ export class NdNativeEngine {
     const child = this.child
     this.child = undefined
     if (!child) return
-    child.kill()
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer)
       pending.reject(new Error('ND Agent closed'))
     }
     this.pending.clear()
     this.approvals.clear()
+    for (const [sessionId, session] of this.sessions) {
+      if (!session.running) continue
+      this.sessions.set(sessionId, { ...session, running: false })
+    }
+    try { child.kill() } catch { /* already exited */ }
   }
 
   async start(): Promise<void> {
@@ -136,11 +140,20 @@ export class NdNativeEngine {
       stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     })
     this.child = child
+    child.stdin?.on('error', () => { /* Broken pipe is handled via write callbacks and child exit. */ })
+    child.stdout?.on('error', () => { /* Stream close/error is handled via child exit. */ })
+    child.stderr?.on('error', () => { /* Never forward model/provider data to application logs. */ })
     const lines = createInterface({ input: child.stdout! })
-    lines.on('line', (line) => { void this.onLine(line) })
+    lines.on('line', (line) => { void this.onLine(child, line) })
     child.stderr?.on('data', () => { /* Never forward model/provider data to application logs. */ })
-    child.once('error', (error) => this.onExit(error.message))
-    child.once('exit', () => this.onExit('ND Agent process exited'))
+    child.once('error', (error) => {
+      lines.close()
+      this.onExit(child, error.message)
+    })
+    child.once('exit', () => {
+      lines.close()
+      this.onExit(child, 'ND Agent process exited')
+    })
     try {
       const models = this.options.providers.list().filter((provider) => provider.enabled)
         .flatMap((provider) => provider.models.map((model) => ({ id: `${provider.id}/${model.id}`, name: `${provider.name} · ${model.id}` })))
@@ -148,8 +161,9 @@ export class NdNativeEngine {
       const result = await this.rawRpc('session.list', {}) as { items?: EngineSessionSummary[] }
       for (const item of result.items ?? []) this.sessions.set(item.sessionId, item)
     } catch (error) {
-      child.kill()
       if (this.child === child) this.child = undefined
+      lines.close()
+      try { child.kill() } catch { /* already exited */ }
       throw error
     }
   }
@@ -180,7 +194,8 @@ export class NdNativeEngine {
     })
   }
 
-  private async onLine(line: string): Promise<void> {
+  private async onLine(child: ChildProcess, line: string): Promise<void> {
+    if (this.child !== child) return
     if (line.length > 8 * 1024 * 1024) return
     let message: Record<string, unknown>
     try { message = JSON.parse(line) as Record<string, unknown> } catch { return }
@@ -188,9 +203,9 @@ export class NdNativeEngine {
     if (id && message.method === 'host.tool') {
       try {
         const result = await this.options.tool(message.params as NativeToolRequest)
-        this.send({ jsonrpc: '2.0', id, result })
+        this.sendTo(child, { jsonrpc: '2.0', id, result })
       } catch (error) {
-        this.send({ jsonrpc: '2.0', id, error: { code: -32000, message: error instanceof Error ? error.message : String(error) } })
+        this.sendTo(child, { jsonrpc: '2.0', id, error: { code: -32000, message: error instanceof Error ? error.message : String(error) } })
       }
       return
     }
@@ -223,11 +238,19 @@ export class NdNativeEngine {
     }
   }
 
-  private send(value: unknown): void {
-    this.child?.stdin?.write(JSON.stringify(value) + '\n')
+  private sendTo(child: ChildProcess, value: unknown): void {
+    if (this.child !== child) return
+    const stdin = child.stdin
+    if (!stdin || stdin.destroyed || !stdin.writable) return
+    try {
+      stdin.write(JSON.stringify(value) + '\n', () => { /* Broken pipe handled by exit/error listeners. */ })
+    } catch {
+      // Ignore synchronous stream-destroyed errors while the child is exiting.
+    }
   }
 
-  private onExit(reason: string): void {
+  private onExit(child: ChildProcess, reason: string): void {
+    if (this.child !== child) return
     this.child = undefined
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer)

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import { toast } from 'sonner'
-import type { AppInspectArea, AppInspectMode, AppInspectResult, BrowserState, ComposerImageAttachment, DshSurface, DshViewState, ExternalElementPickView, HarnessStatus, InspectScope, SurfaceState, ThemeMode, ThemeState, WorkspaceFile, WorkspaceState } from '../../shared/contracts'
+import type { AppInspectArea, AppInspectMode, AppInspectResult, BrowserState, ComposerImageAttachment, DshSurface, DshViewState, ExternalElementPickView, GitStatusSnapshot, HarnessStatus, InspectScope, SurfaceState, ThemeMode, ThemeState, WorkspaceFile, WorkspaceState } from '../../shared/contracts'
 import type { OrganizationSnapshot } from '../../shared/organization'
 import { BrowserPane } from './components/BrowserPane'
 import { ProjectGitControls } from './components/ProjectGitControls'
@@ -26,8 +26,10 @@ import { CaptureOverlay, type CaptureOverlayMode } from './components/CaptureOve
 import { ModalInspectDock } from './components/modal-inspect-dock'
 import { ScreenshotDropdown } from './components/ScreenshotDropdown'
 import { QuickLauncher } from './components/QuickLauncher'
+import { detectWorkspaceProjectScripts, type ProjectScriptCommand } from './components/ProjectScriptsBar'
 import type { PersonalPane } from './components/personal-surface'
-import { reconcileExtensionKeepAlive, reopenKeepAliveView, ExtensionKeepAliveHost, ExtensionKeepAliveTabs, useExtensionKeepAliveReopenHandler } from './components/extension-view-keepalive'
+import { extensionViewKey, lookupKeepAliveView, reconcileExtensionKeepAlive, reopenKeepAliveView, ExtensionKeepAliveHost, ExtensionKeepAliveTabs, useExtensionKeepAliveReopenHandler } from './components/extension-view-keepalive'
+import { GitShipDialog } from './components/GitShipDialog'
 import { cn } from './lib/utils'
 import { fileAccent } from './lib/file-accents'
 import { isWorkspaceSelected } from './lib/workspace-selection'
@@ -80,6 +82,7 @@ const ExtensionViewDialog = lazy(() => import('./components/ExtensionPackages').
 const SettingsPane = lazy(() => import('./components/SettingsPane').then((module) => ({ default: module.SettingsPane })))
 const DesignView = lazy(() => import('./components/DesignView').then((module) => ({ default: module.DesignView })))
 const DiffView = lazy(() => import('./components/DiffView').then((module) => ({ default: module.DiffView })))
+const ReviewCockpit = lazy(() => import('./components/ReviewCockpit').then((module) => ({ default: module.ReviewCockpit })))
 const DshCodingSurface = lazy(() => import('./components/DshCodingSurface').then((module) => ({ default: module.DshCodingSurface })))
 const EditorPane = lazy(() => import('./components/EditorPane').then((module) => ({ default: module.EditorPane })))
 const OrganizationDashboard = lazy(() => import('./components/OrganizationDashboard').then((module) => ({ default: module.OrganizationDashboard })))
@@ -294,6 +297,11 @@ export default function App() {
   const [captureOverlay, setCaptureOverlay] = useState<{ active: boolean; mode: CaptureOverlayMode } | null>(null)
   const [floatDropdownOpen, setFloatDropdownOpen] = useState(false)
   const [quickLauncherOpen, setQuickLauncherOpen] = useState(false)
+  const [reviewCockpitOpen, setReviewCockpitOpen] = useState(false)
+  const [shipDialogOpen, setShipDialogOpen] = useState(false)
+  const [shipGitSnapshot, setShipGitSnapshot] = useState<GitStatusSnapshot | null>(null)
+  const [projectScripts, setProjectScripts] = useState<ProjectScriptCommand[]>([])
+  const [pendingScriptRun, setPendingScriptRun] = useState<{ id: string; script: ProjectScriptCommand } | null>(null)
   useEffect(() => {
     if (isFloatOverlay || uiPreview) return
     const api = window.ndDsh?.phoneAudio
@@ -304,9 +312,10 @@ export default function App() {
   }, [isFloatOverlay, uiPreview])
   // Keep-alive header: while a modal dialog is open, the titlebar stays live
   // above the overlay so company/project/navigation controls keep working.
-  // The quick launcher is a spotlight surface that must keep its normal
-  // click-outside dismissal, so it suspends the keep-alive header.
-  const headerKeepAlive = useModalDialogOpen() && !quickLauncherOpen
+  // Full-viewport workflows (Quick Launcher, Review Cockpit, Ship dialog)
+  // suspend the keep-alive header so the titlebar never intercepts clicks over
+  // their top toolbar.
+  const headerKeepAlive = useModalDialogOpen() && !quickLauncherOpen && !reviewCockpitOpen && !shipDialogOpen
   // Extension keep-alive tabs (browser-style): a tab click reopens that view's
   // dialog so the backgrounded view — game state included — is docked again.
   useExtensionKeepAliveReopenHandler((view) => {
@@ -334,15 +343,20 @@ export default function App() {
   // context that opened the tab, and the site is presented there: Personal
   // browsing in the Personal space, everything else in the Agent workbench.
   const [browserFocusNudge, setBrowserFocusNudge] = useState(0)
-  useEffect(() => window.ndDsh.ndExtensions.onSkillCompose?.((request) => {
+  const onSkillComposeRef = useRef<(request: { text: string }) => void>(() => {})
+  onSkillComposeRef.current = (request) => {
     setExtensionViewRequest(null)
     setQuickLauncherOpen(false)
     setExternalPrompt({ id: crypto.randomUUID(), text: request.text, prepend: true })
     switchToWorkbench('agent')
+  }
+  useEffect(() => window.ndDsh.ndExtensions.onSkillCompose?.((request) => {
+    onSkillComposeRef.current(request)
   }), [])
   const lastBrowserFocusAt = useRef(0)
   const [personalPane, setPersonalPane] = useState<PersonalPane>('records')
-  useEffect(() => window.ndDsh.ndExtensions.onBrowserFocus((focus) => {
+  const onBrowserFocusRef = useRef<(focus: { context: NdContext }) => void>(() => {})
+  onBrowserFocusRef.current = (focus) => {
     lastBrowserFocusAt.current = Date.now()
     setExtensionViewRequest(null)
     const context = asNdContext(focus.context)
@@ -354,6 +368,9 @@ export default function App() {
     }
     setAgentPane('browser')
     switchToWorkbench('agent')
+  }
+  useEffect(() => window.ndDsh.ndExtensions.onBrowserFocus((focus) => {
+    onBrowserFocusRef.current(focus)
   }), [])
   // The embedded browser is one shared native child view, so exactly one
   // surface may own it: the Agent workbench pane, or the Personal one. The
@@ -401,7 +418,10 @@ export default function App() {
   useEffect(() => { setMiniBrowserActive(miniBrowserOpen) }, [miniBrowserOpen])
   const [extensionViewRequest, setExtensionViewRequest] = useState<{ extensionId: string; viewId: string; context: NdContext } | null>(null)
   useEffect(() => {
-    if (extensionViewRequest?.extensionId === 'nd.mini-browser') {
+    if (
+      extensionViewRequest?.extensionId === 'nd.mini-browser'
+      && !lookupKeepAliveView(extensionViewKey(extensionViewRequest))
+    ) {
       setMiniBrowserOpen(true)
       setExtensionViewRequest(null)
     }
@@ -517,9 +537,15 @@ export default function App() {
   useEffect(() => {
     if (isFloatOverlay) return
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (!isQuickLauncherKey(event)) return
-      event.preventDefault()
-      setQuickLauncherOpen((open) => !open)
+      if (isQuickLauncherKey(event)) {
+        event.preventDefault()
+        setQuickLauncherOpen((open) => !open)
+        return
+      }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'd') {
+        event.preventDefault()
+        setReviewCockpitOpen((open) => !open)
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -624,9 +650,10 @@ export default function App() {
     toast('Capture attached to the chat composer and copied to the clipboard. Nothing sends until you do.', { duration: 5000 })
   }
 
-  const attachCaptureToChat = async (mode: AppInspectMode, rect?: AppInspectArea): Promise<void> => {
+  const attachCaptureToChat = async (mode: AppInspectMode, rect?: AppInspectArea, scopeOverride?: InspectScope): Promise<void> => {
     try {
-      const shot = await window.ndDsh.capture.forComposer(inspectScope, { mode, ...(rect !== undefined ? { rect } : {}) })
+      const targetScope = scopeOverride ?? inspectScope
+      const shot = await window.ndDsh.capture.forComposer(targetScope, { mode, ...(rect !== undefined ? { rect } : {}) })
       const attachment: ComposerImageAttachment = { id: `capture-${Date.now()}`, dataUrl: `data:${shot.mediaType};base64,${shot.data}` }
       // The overlay frame has no composer; main relays the attachment home.
       if (isFloatOverlay) {
@@ -636,12 +663,15 @@ export default function App() {
       queueCaptureAttachment(attachment)
     } catch (cause) {
       notify(errorMessage(cause))
+      if (isFloatOverlay) void window.ndDsh.window?.setFloatMode?.(false)
     }
   }
 
+  const queueCaptureAttachmentRef = useRef(queueCaptureAttachment)
+  queueCaptureAttachmentRef.current = queueCaptureAttachment
   useEffect(() => window.ndDsh.window?.onCaptureAttach?.((shot) => {
-    queueCaptureAttachment(shot)
-  }))
+    queueCaptureAttachmentRef.current(shot)
+  }), [])
 
   // In 'self' scope there is nothing to switch to, so capture immediately.
   const startAppInspect = (mode: AppInspectMode = 'full', rect?: AppInspectArea, scopeOverride?: InspectScope, delayOverride?: number, destination: 'agent' | 'attach' = 'agent'): Promise<AppInspectResult | undefined> => {
@@ -657,7 +687,7 @@ export default function App() {
       setAppInspectInFlight(true)
       try {
         if (destination === 'attach') {
-          await attachCaptureToChat(mode, rect)
+          await attachCaptureToChat(mode, rect, targetScope)
           return undefined
         }
         const result = await window.ndDsh.capture.inspectApp(true, targetScope, { mode, ...(rect !== undefined ? { rect } : {}) })
@@ -782,6 +812,13 @@ export default function App() {
       await startAppInspect('full', undefined, 'external', delay, 'attach')
       return
     }
+    if (action === 'fullCapture') {
+      // Immediate full-screen capture needs no full-screen selection overlay or
+      // countdown pill; running directly avoids a multi-second cold float-window
+      // boot and keeps the main window intact so the composer displays the shot.
+      await startAppInspect('full', undefined, 'external', 0, 'attach')
+      return
+    }
     setInspectScope('external')
     await window.ndDsh.window?.setFloatMode?.(true)
     const forwarded = await window.ndDsh.window?.forwardCaptureRequest?.(action)
@@ -790,14 +827,16 @@ export default function App() {
     }
   }
 
+  const runGlobalCaptureRef = useRef(runGlobalCapture)
+  runGlobalCaptureRef.current = runGlobalCapture
   useEffect(() => {
     const off = window.ndDsh.window?.onCaptureRequest?.((action) => {
-      void runGlobalCapture(action)
+      void runGlobalCaptureRef.current(action)
     })
     return () => {
       off?.()
     }
-  })
+  }, [])
 
   // A request can land while this overlay frame is still booting — in dev the
   // renderer subscribes after did-finish-load — so main queues it, and this
@@ -1165,7 +1204,7 @@ export default function App() {
     }
   }, [removeCompanyId, orgState])
   const activeCompanyProject = companyProjects.find((item) => item.id === orgState?.activeProjectId) ?? companyProjects[0] ?? null
-  const isPersonalActive = view === 'home' || (orgState?.activeProjectId === PERSONAL_PROJECT_ID && !activeCompanyProject)
+  const isPersonalActive = view === 'home' || !activeCompanyProject || orgState?.activeProjectId === PERSONAL_PROJECT_ID
   const project = isPersonalActive ? null : activeCompanyProject
   const effectiveProjectId = isPersonalActive ? PERSONAL_PROJECT_ID : (activeCompanyProject?.id ?? undefined)
   // Memoised so the sidebar can key its chat grouping on this list's identity
@@ -1224,6 +1263,36 @@ export default function App() {
   // user opened — or the workspace of a selected organization project — may be
   // presented as one.
   const workspaceSelected = isWorkspaceSelected(workspace)
+
+  useEffect(() => {
+    if (isFloatOverlay || !workspaceSelected || !workspace?.root) {
+      setProjectScripts([])
+      return
+    }
+    let mounted = true
+    const refresh = (): void => {
+      void detectWorkspaceProjectScripts()
+        .then((scripts) => { if (mounted) setProjectScripts(scripts) })
+        .catch(() => { if (mounted) setProjectScripts([]) })
+    }
+    refresh()
+    const offQa = window.ndDsh.qa.onState(() => refresh())
+    return () => {
+      mounted = false
+      offQa()
+    }
+  }, [isFloatOverlay, workspaceSelected, workspace?.root])
+
+  const openShipDialog = useCallback(async (): Promise<void> => {
+    try {
+      const snapshot = await window.ndDsh.git.refresh()
+      setShipGitSnapshot(snapshot)
+      setReviewCockpitOpen(false)
+      setShipDialogOpen(true)
+    } catch (cause) {
+      notify(errorMessage(cause))
+    }
+  }, [notify])
 
   // An unselected boot root is a runtime cwd, not a project: the title bar stays
   // neutral until the user opens a folder or selects an organization project.
@@ -2205,6 +2274,9 @@ export default function App() {
                   onSessionOpenConsumed={() => setSessionOpenRequest(null)}
                   elementAttachmentVersion={elementAttachmentVersion}
                   onActivateBrowserTab={(tabId) => void openChatBrowserTab(tabId)}
+                  onReviewAll={() => setReviewCockpitOpen(true)}
+                  pendingScriptRun={pendingScriptRun}
+                  onPendingScriptRunConsumed={() => setPendingScriptRun(null)}
                 />
               </SurfaceErrorBoundary>
             </Panel>
@@ -2383,6 +2455,8 @@ export default function App() {
                                 onOpenFile={(path) => void openFile(path)}
                                 onOpenDiff={openDiff}
                                 onError={notify}
+                                onReviewAll={() => setReviewCockpitOpen(true)}
+                                onOpenUrl={(url) => void openLink(url)}
                               />
                             </SurfaceErrorBoundary>
                           </Panel>
@@ -2566,6 +2640,11 @@ export default function App() {
             if (context.kind === 'personal') void startContextChat(text, context)
             else askAgent(text)
           }}
+          projectScripts={projectScripts}
+          onRunProjectScript={(script) => {
+            switchToWorkbench('agent')
+            setPendingScriptRun({ id: crypto.randomUUID(), script })
+          }}
           onCaptureScreen={() => startAppInspect('full', undefined, 'external').then(() => undefined)}
           onOpenCaptureTools={() => {
             setInspectScope('external')
@@ -2634,6 +2713,37 @@ export default function App() {
           />
         </DialogContent>
       </Dialog>
+      <Dialog open={reviewCockpitOpen} onOpenChange={setReviewCockpitOpen}>
+        <DialogContent
+          showCloseButton={false}
+          className="z-[70] p-0 border-border-strong bg-surface-0 overflow-hidden max-w-[96vw] w-[1240px] h-[86vh] max-h-[860px] rounded-xl flex flex-col gap-0 shadow-2xl"
+        >
+          <DialogTitle className="sr-only">Review Cockpit</DialogTitle>
+          <DialogDescription className="sr-only">Multi-file diff review with inline comments and live risk gate.</DialogDescription>
+          <SurfaceErrorBoundary label="Review Cockpit" resetKey={workspace?.root ?? ''} onError={notify}>
+            <Suspense fallback={null}>
+              <ReviewCockpit
+                onSendComments={(formattedPrompt) => {
+                  askAgent(formattedPrompt)
+                  setReviewCockpitOpen(false)
+                }}
+                onOpenShip={() => void openShipDialog()}
+                onClose={() => setReviewCockpitOpen(false)}
+                onError={notify}
+              />
+            </Suspense>
+          </SurfaceErrorBoundary>
+        </DialogContent>
+      </Dialog>
+      {shipGitSnapshot ? (
+        <GitShipDialog
+          open={shipDialogOpen}
+          onOpenChange={setShipDialogOpen}
+          snapshot={shipGitSnapshot}
+          onSnapshotChange={setShipGitSnapshot}
+          onOpenUrl={(url) => void openLink(url)}
+        />
+      ) : null}
       <ExtensionViewDialog
         target={extensionViewRequest}
         organization={orgState}

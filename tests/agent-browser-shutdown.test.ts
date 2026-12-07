@@ -17,7 +17,12 @@ import {
   AGENT_BROWSER_DAEMON_NAMESPACE,
   AgentBrowserClient,
   appBrowserSocketDir,
+  hasWindowsAgentBrowserTasklistMatch,
   isAgentBrowserDaemonCommand,
+  listWindowsProcesses,
+  parseWindowsProcessRows,
+  selectOwnedAgentBrowserDaemons,
+  stopAgentBrowserDaemonProcesses,
   stopAppOwnedBrowserDaemons,
 } from '../src/main/browser/agent-browser-client.js'
 
@@ -265,6 +270,120 @@ describe('agent-browser daemon process matching', () => {
     expect(isAgentBrowserDaemonCommand('/repo/node_modules/.bin/agent-browser --config x get url')).toBe(false)
     // Someone else's installation is not this app's daemon.
     expect(isAgentBrowserDaemonCommand('/usr/local/bin/agent-browser open https://example.com')).toBe(false)
+  })
+
+  it('parses Windows Win32_Process JSON output (single object, array, ExecutablePath fallback, CreationDate)', () => {
+    const single = parseWindowsProcessRows(JSON.stringify({
+      ProcessId: 4100,
+      ParentProcessId: 3000,
+      CommandLine: null,
+      ExecutablePath: String.raw`C:\Program Files\ND\resources\node_modules\agent-browser\bin\agent-browser-win32-x64.exe`,
+      CreationDate: '/Date(1700000001000)/',
+    }))
+    expect(single).toEqual([{
+      pid: 4100,
+      ppid: 3000,
+      command: String.raw`C:\Program Files\ND\resources\node_modules\agent-browser\bin\agent-browser-win32-x64.exe`,
+      startedAt: 1700000001000,
+    }])
+
+    const list = parseWindowsProcessRows(JSON.stringify([
+      { ProcessId: 1000, ParentProcessId: 4, CommandLine: 'electron.exe', CreationDate: '/Date(1700000000000)/' },
+      { ProcessId: -1, ParentProcessId: 0, CommandLine: 'invalid' },
+      { ProcessId: 1001, ParentProcessId: 1000, CommandLine: '', ExecutablePath: '' },
+    ]))
+    expect(list).toEqual([{ pid: 1000, ppid: 4, command: 'electron.exe', startedAt: 1700000000000 }])
+    expect(parseWindowsProcessRows('not-json')).toEqual([])
+  })
+
+  it('scopes Windows daemon sweeps to ND-owned configPath/socketDir or verified descendants only', async () => {
+    const socketDir = String.raw`C:\Users\alice\AppData\Roaming\ND-DSH\agent-browser-runtime`
+    const configPath = String.raw`C:\Users\alice\AppData\Roaming\ND-DSH\agent-browser.visible.json`
+    const rows = parseWindowsProcessRows(JSON.stringify([
+      {
+        ProcessId: 1000,
+        ParentProcessId: 4,
+        CommandLine: String.raw`"C:\Program Files\ND\ND.exe"`,
+        CreationDate: '/Date(1700000005000)/',
+      },
+      {
+        // Detached daemon whose short-lived CLI parent (PID 9999) already exited,
+        // carrying ND's configPath in mixed case on Windows.
+        ProcessId: 2001,
+        ParentProcessId: 9999,
+        CommandLine: String.raw`"C:\Program Files\ND\resources\node_modules\agent-browser\bin\agent-browser-win32-x64.exe" --config "c:\users\alice\appdata\roaming\nd-dsh\agent-browser.visible.json" daemon`,
+        CreationDate: '/Date(1700000006000)/',
+      },
+      {
+        // Descendant daemon spawned through a child harness process still alive.
+        ProcessId: 2002,
+        ParentProcessId: 1000,
+        CommandLine: String.raw`"C:\Program Files\ND\resources\node_modules\agent-browser\bin\agent-browser-win32-x64.exe" daemon`,
+        CreationDate: '/Date(1700000007000)/',
+      },
+      {
+        // Unrelated agent-browser daemon belonging to another userData/session.
+        ProcessId: 3001,
+        ParentProcessId: 8888,
+        CommandLine: String.raw`"C:\Other\node_modules\agent-browser\bin\agent-browser-win32-x64.exe" --config "C:\Other\other.json" daemon`,
+        CreationDate: '/Date(1700000008000)/',
+      },
+      {
+        // PID-reuse false positive: claims ppid=1000 but started BEFORE PID 1000.
+        ProcessId: 3002,
+        ParentProcessId: 1000,
+        CommandLine: String.raw`"C:\Other\node_modules\agent-browser\bin\agent-browser-win32-x64.exe" daemon`,
+        CreationDate: '/Date(1700000001000)/',
+      },
+    ]))
+
+    const { matched, owned } = selectOwnedAgentBrowserDaemons(rows, socketDir, configPath, {
+      selfPid: 1000,
+      platform: 'win32',
+    })
+    expect(matched.map((r) => r.pid)).toEqual([2001, 2002, 3001, 3002])
+    expect(owned.map((r) => r.pid)).toEqual([2001, 2002])
+
+    const stoppedPids: number[] = []
+    const count = await stopAgentBrowserDaemonProcesses(socketDir, configPath, {
+      list: async () => rows,
+      stop: async (pid) => { stoppedPids.push(pid) },
+      selfPid: 1000,
+      platform: 'win32',
+    })
+    expect(count).toBe(2)
+    expect(stoppedPids).toEqual([2001, 2002])
+  })
+
+  it('uses the fast tasklist pre-check to skip PowerShell when no agent-browser process exists and falls back safely', async () => {
+    expect(hasWindowsAgentBrowserTasklistMatch('INFO: No tasks are running which match the specified criteria.\r\n')).toBe(false)
+    expect(hasWindowsAgentBrowserTasklistMatch('')).toBe(false)
+    expect(hasWindowsAgentBrowserTasklistMatch('"agent-browser-win32-x64.exe","38988","Console","1","10,488 K"\r\n')).toBe(true)
+    expect(hasWindowsAgentBrowserTasklistMatch('"AGENT-BROWSER-WIN32-ARM64.EXE","4012","Services","0","9,120 K"')).toBe(true)
+
+    const queryProcesses = vi.fn(async () => [{ pid: 38988, ppid: 1000, command: 'agent-browser/bin/agent-browser-win32-x64.exe' }])
+
+    // Stage 1 finds no matching processes -> Stage 2 PowerShell is skipped entirely.
+    await expect(listWindowsProcesses({
+      checkPresent: async () => false,
+      queryProcesses,
+    })).resolves.toEqual([])
+    expect(queryProcesses).not.toHaveBeenCalled()
+
+    // Stage 1 finds a match -> Stage 2 runs and returns full rows.
+    const found = await listWindowsProcesses({
+      checkPresent: async () => true,
+      queryProcesses,
+    })
+    expect(found).toHaveLength(1)
+    expect(queryProcesses).toHaveBeenCalledTimes(1)
+
+    // Stage 1 returns unknown (e.g. tasklist error/timeout) -> fails safe into Stage 2.
+    await listWindowsProcesses({
+      checkPresent: async () => 'unknown',
+      queryProcesses,
+    })
+    expect(queryProcesses).toHaveBeenCalledTimes(2)
   })
 })
 

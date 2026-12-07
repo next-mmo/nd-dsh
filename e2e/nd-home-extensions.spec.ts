@@ -105,7 +105,7 @@ test('the Personal dialpad is the browser pane\'s new-tab page', async () => {
 
   // A blank tab belongs to the shell, so the speed dial paints into the canvas
   // itself. It needs no control of its own: it is gone once a site loads.
-  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('button', { name: 'New tab', exact: true }).click()
   const dialpad = page.getByRole('region', { name: 'Personal dialpad' })
   await expect(dialpad).toBeVisible()
   await expect(panes.getByRole('button', { name: 'Dialpad' })).toHaveCount(0)
@@ -125,6 +125,7 @@ test('the Personal dialpad is the browser pane\'s new-tab page', async () => {
   await expect(savedTile).toBeVisible()
 
   // Removing it from the dialpad deletes the record, not the site.
+  await savedTile.hover()
   await dialpad.getByRole('button', { name: 'Remove Notes from the dialpad' }).click()
   await expect(savedTile).toHaveCount(0)
   const links = await page.evaluate(async () => {
@@ -215,7 +216,10 @@ test('Quit Processes appears in Available and installs only on demand', async ()
   })
   // Its view control lives on the installed card, so leave the Discover list.
   await launched.page.getByRole('navigation', { name: 'Extension views' }).getByRole('button', { name: /^Installed/ }).click()
-  const open = launched.page.getByRole('button', { name: 'Open Running processes' })
+  const open = launched.page
+    .locator('article', { hasText: 'Quit Processes' })
+    .getByRole('button', { name: /^Open/ })
+    .first()
   await expect(open).toBeEnabled()
   await open.click()
   await expect(launched.page.getByRole('dialog', { name: 'Running processes' })).toBeVisible()

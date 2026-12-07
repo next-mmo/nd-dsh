@@ -91,17 +91,45 @@ test('ND browser profiles isolate cookies, switch in the UI, and survive a resta
     await expect(browserRegion).toBeVisible()
     const profileChip = browserRegion.getByRole('button', { name: 'Browser profile' })
     await expect(profileChip).toContainText('Work')
+    // The toolbar profile chip opens the native browser-chrome popup surface
+    // (#/browser-popup) stacked above the embedded WebContentsView.
+    const readProfilePopup = () => first.app.evaluate(async ({ webContents }) => {
+      const popup = webContents.getAllWebContents().find((contents) => !contents.isDestroyed() && contents.getURL().includes('#/browser-popup'))
+      if (!popup) return null
+      return popup.executeJavaScript(`(() => {
+        const dialog = document.querySelector('[role="dialog"][aria-label="Browser profiles"]');
+        if (!dialog) return null;
+        const buttons = Array.from(dialog.querySelectorAll('button')).map((b) => (b.querySelector('strong')?.textContent || b.textContent || '').trim());
+        return { text: dialog.textContent || '', buttons };
+      })()`) as Promise<{ text: string; buttons: string[] } | null>
+    })
+    const clickProfilePopupButton = (prefix: string) => first.app.evaluate(async ({ webContents }, namePrefix) => {
+      const popup = webContents.getAllWebContents().find((contents) => !contents.isDestroyed() && contents.getURL().includes('#/browser-popup'))
+      if (!popup) return false
+      return popup.executeJavaScript(`(() => {
+        const dialog = document.querySelector('[role="dialog"][aria-label="Browser profiles"]');
+        if (!dialog) return false;
+        const target = Array.from(dialog.querySelectorAll('button')).find((b) => (b.querySelector('strong')?.textContent || '').trim() === ${JSON.stringify(namePrefix)});
+        if (!target) return false;
+        target.click();
+        return true;
+      })()`) as Promise<boolean>
+    }, prefix)
+
     await profileChip.click()
-    const popover = first.page.getByRole('dialog')
-    await expect(popover.getByText('Browser profiles')).toBeVisible()
-    await expect(popover.getByRole('button', { name: /^Default/ })).toBeVisible()
-    await popover.getByRole('button', { name: /^Default/ }).click()
+    await expect.poll(async () => (await readProfilePopup())?.text ?? '', { timeout: 10_000 })
+      .toContain('Browser profiles')
+    await expect.poll(async () => (await readProfilePopup())?.buttons.some((label) => label.startsWith('Default')) ?? false)
+      .toBe(true)
+    expect(await clickProfilePopupButton('Default')).toBe(true)
     await expect.poll(async () => (await readState(first)).profiles.find((profile) => profile.active)?.id)
       .toBe('default')
     await expect(profileChip).toContainText('Default')
 
     await profileChip.click()
-    await first.page.getByRole('dialog').getByRole('button', { name: /^Work/ }).click()
+    await expect.poll(async () => (await readProfilePopup())?.buttons.some((label) => label.startsWith('Work')) ?? false, { timeout: 10_000 })
+      .toBe(true)
+    expect(await clickProfilePopupButton('Work')).toBe(true)
     await expect.poll(async () => (await readState(first)).profiles.find((profile) => profile.active)?.id)
       .toBe(workId)
     await expect(profileChip).toContainText('Work')

@@ -319,9 +319,21 @@ export function BrowserPane({ active, state, onSnapshot, onError, onOpenSettings
     }
     const rect = trigger.getBoundingClientRect()
     const model = kind === 'extensions' ? extensionsModel : profilesModel
+    // Claim ownership synchronously before the IPC round-trip resolves: main
+    // pushes `modelEvent` to an already-loaded popup immediately, so a fast
+    // click inside the popup can deliver `actionEvent` before `.then()` runs.
+    nativePopupKindRef.current = kind
     void chromePopup.open({ anchor: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, model })
-      .then((opened) => { if (opened) setNativePopupKind(kind) })
+      .then((opened) => {
+        if (opened) {
+          setNativePopupKind(kind)
+        } else if (nativePopupKindRef.current === kind) {
+          nativePopupKindRef.current = null
+          setNativePopupKind(null)
+        }
+      })
       .catch(() => {
+        nativePopupKindRef.current = null
         setNativePopupUnavailable(true)
         setNativePopupKind(null)
         if (kind === 'extensions') setExtensionsMenuOpen(true)

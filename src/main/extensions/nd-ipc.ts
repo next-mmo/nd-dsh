@@ -2945,14 +2945,32 @@ export function registerNativeHostHandlers(
     requirePersonalContext(context)
     const href = browserTabUrl(requiredText(input.url, 'Address', 2_048))
     if (!href) throw new Error('Type an http(s) address to open')
-    const tab = await requireBrowserPlatform().createTab(BUILTIN_BROWSER_TARGET_ID, href)
-    await miniBrowser.rememberTab(tab.id, tab.url, tab.title)
+    const created = await requireBrowserPlatform().createTab(BUILTIN_BROWSER_TARGET_ID, 'about:blank')
+    // Start navigation in the new tab with a bounded settle window: a slow or
+    // offline external site must not block the chrome from hiding and surfacing
+    // the real browser pane where the page loads.
+    let settleTimer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        deps.browser.navigate(href, created.id).catch(() => undefined),
+        new Promise<void>((resolve) => {
+          settleTimer = setTimeout(resolve, 3_000)
+          settleTimer.unref?.()
+        }),
+      ])
+    } finally {
+      if (settleTimer) clearTimeout(settleTimer)
+    }
+    const liveTabs = await requireBrowserPlatform().tabs(BUILTIN_BROWSER_TARGET_ID)
+    const live = liveTabs.find((entry) => entry.id === created.id) ?? { ...created, url: href }
+    const effectiveTab = live.url && live.url !== 'about:blank' ? live : { ...live, url: href }
+    await miniBrowser.rememberTab(effectiveTab.id, effectiveTab.url, effectiveTab.title)
     // The chrome auto-hides and the app surfaces the ND browser pane so the
     // site is visible right away, not behind a dashboard.
     if (!deps.window.isDestroyed() && !deps.window.webContents.isDestroyed()) {
-      deps.window.webContents.send(ND_EXTENSIONS_IPC.browserFocusEvent, asBrowserFocus(tab.id, tab.url, context))
+      deps.window.webContents.send(ND_EXTENSIONS_IPC.browserFocusEvent, asBrowserFocus(effectiveTab.id, effectiveTab.url, context))
     }
-    return { tab: asChromeRow(tab), session: await sessionFor() }
+    return { tab: asChromeRow(effectiveTab), session: await sessionFor() }
   })
 
   host.register('minibrowser.tab.activate', async (input, context) => {
@@ -3094,9 +3112,18 @@ export function registerNativeHostHandlers(
     return requireDiskScans().cancel(requiredText(input.scanId ?? input.id, 'Scan', 160))
   })
 
+  const normalizeHostFilePath = (raw: string): string => {
+    let cleaned = raw
+    if (process.platform === 'win32') {
+      if (/^\\\\\?\\UNC\\/i.test(cleaned)) cleaned = `\\\\${cleaned.slice(8)}`
+      else if (/^\\\\\?\\[A-Za-z]:[\\/]/.test(cleaned)) cleaned = cleaned.slice(4)
+    }
+    return resolve(cleaned)
+  }
+
   host.register('disk.trash.move', async (input, context) => {
     requirePersonalContext(context)
-    const path = resolve(requiredText(input.path, 'Item', 4096))
+    const path = normalizeHostFilePath(requiredText(input.path, 'Item', 4096))
     const stat = await fs.stat(path).catch(() => null)
     if (!stat) throw new Error('That item no longer exists')
     if (dirname(path) === path) throw new Error('Refusing to move a filesystem root to the trash')
@@ -3118,7 +3145,7 @@ export function registerNativeHostHandlers(
 
   host.register('disk.reveal', async (input, context) => {
     requirePersonalContext(context)
-    const path = resolve(requiredText(input.path, 'Item', 4096))
+    const path = normalizeHostFilePath(requiredText(input.path, 'Item', 4096))
     await fs.access(path)
     const { method } = await revealInFolder(path)
     return { revealed: true, method, path }

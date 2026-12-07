@@ -23,6 +23,7 @@ describe('NdRestApiService', () => {
     }
 
     mockEngineRouter = {
+      engineForSession: vi.fn(() => 'chatgpt-web'),
       sessions: vi.fn(() => [
         {
           sessionId: 'chatgpt-web-123',
@@ -124,7 +125,20 @@ Hello world`
     expect(res.status).toBe(403)
     const json = await res.json()
     expect(json.ok).toBe(false)
-    expect(json.error).toContain('Antigravity CLI is reserved for manual, approved use')
+    expect(json.error).toContain('Antigravity CLI is reserved for use in ND Chat')
+    expect(mockEngineRouter.run).not.toHaveBeenCalled()
+  })
+
+  it.each(['/api/run', '/api/translate-srt'])('blocks a resumed Antigravity session on %s', async (path) => {
+    vi.mocked(mockEngineRouter.engineForSession!).mockReturnValue('antigravity')
+    const { endpoint } = await service.start()
+    const response = await fetch(endpoint + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ engine: 'chatgpt-web', sessionId: 'existing-session', prompt: 'hello',
+        srt: '1\n00:00:00,000 --> 00:00:01,000\nHello' }),
+    })
+    expect(response.status).toBe(403)
     expect(mockEngineRouter.run).not.toHaveBeenCalled()
   })
 
@@ -138,7 +152,7 @@ Hello world`
     expect(res.status).toBe(403)
     const json = await res.json()
     expect(json.ok).toBe(false)
-    expect(json.error).toContain('Antigravity CLI is reserved for manual, approved use')
+    expect(json.error).toContain('Antigravity CLI is reserved for use in ND Chat')
     expect(mockEngineRouter.run).not.toHaveBeenCalled()
   })
 

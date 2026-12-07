@@ -169,14 +169,14 @@ test('terminal toggle is hosted by the active thread header', async () => {
   const { page } = launched
   await page.getByRole('navigation', { name: 'ND-DSH navigation' }).getByTitle('Agent').click()
 
-  const threadHeader = page.locator('header').filter({ hasText: 'ACTIVE THREAD' })
-  const enginePicker = threadHeader.getByRole('combobox', { name: 'Coding engine' })
+  const threadPanel = page.locator('aside').filter({ hasText: 'ACTIVE THREAD' })
+  const enginePicker = threadPanel.getByRole('combobox', { name: 'Coding engine' })
   await expect(enginePicker).toBeVisible()
   await enginePicker.click()
   await expect(page.getByRole('option', { name: 'Default · ND Harness' })).toBeVisible()
   await expect(page.getByRole('option', { name: /Codex CLI/ })).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(threadHeader.getByRole('button', { name: /Terminal/ })).toBeVisible()
+  await expect(threadPanel.getByRole('button', { name: /Terminal/ })).toBeVisible()
 
   const workspaceTabs = page.getByRole('tablist', { name: 'Agent workspace panes' })
   await expect(workspaceTabs.getByRole('button', { name: /Terminal/ })).toHaveCount(0)
@@ -227,7 +227,7 @@ test('primary surfaces switch without renderer errors', async () => {
       : new RegExp(`#/${label.toLowerCase()}$`)
     await expect(page).toHaveURL(route)
   }
-  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Settings' }).getByRole('heading', { name: 'General', exact: true })).toBeVisible()
   expect(rendererErrors).toEqual([])
 })
 

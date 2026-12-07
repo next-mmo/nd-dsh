@@ -427,10 +427,17 @@ export class HarnessService {
         return sanitizeHistoryResult(await this.eventHub.read(sessionId, typeof maxMessages === 'number' ? maxMessages : 50))
       }
     }
-    const { result } = await this.rpcWithRecovery(started, method, payload)
+    const outboundPayload = method === 'session.create'
+      ? (() => {
+          const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+          const requestedCwd = typeof record.cwd === 'string' && record.cwd.trim() ? record.cwd.trim() : this.workspace.state().root
+          return requestedCwd ? { ...record, cwd: requestedCwd } : payload
+        })()
+      : payload
+    const { result } = await this.rpcWithRecovery(started, method, outboundPayload)
     if (method === 'session.create' && result.ok) {
       const sessionId = (result.value as { sessionId?: unknown } | undefined)?.sessionId
-      const requestedCwd = (payload as { cwd?: unknown } | undefined)?.cwd
+      const requestedCwd = (outboundPayload as { cwd?: unknown } | undefined)?.cwd
       if (typeof sessionId === 'string') {
         this.adoptSessionCwd(sessionId, typeof requestedCwd === 'string' && requestedCwd.trim() ? requestedCwd : this.workspace.state().root)
       }
@@ -702,7 +709,31 @@ export class HarnessService {
     // close() marks the current child as expected-to-stop; a fresh child must
     // return to normal unexpected-exit detection.
     this.stopping = false
-    await this.browser.ensureAgentReady()
+    const BROWSER_PREWARM_BUDGET_MS = 12_000
+    let prewarmTimer: ReturnType<typeof setTimeout> | null = null
+    try {
+      const browserReady = Promise.resolve(this.browser.ensureAgentReady())
+      const timedOut = await Promise.race([
+        browserReady.then(() => false),
+        new Promise<boolean>((resolve) => {
+          prewarmTimer = setTimeout(() => resolve(true), BROWSER_PREWARM_BUDGET_MS)
+          prewarmTimer.unref?.()
+        }),
+      ])
+      if (timedOut) {
+        // Detach any late rejection after the prewarm budget expires so Node
+        // never sees an unhandled rejection while gateway boot proceeds.
+        browserReady.catch((error) => {
+          console.warn('[nd-dsh] agent-browser prewarm finished after budget:', error instanceof Error ? error.message : String(error))
+        })
+        console.warn(`[nd-dsh] agent-browser prewarm exceeded ${BROWSER_PREWARM_BUDGET_MS}ms; continuing DSH gateway boot`)
+      }
+    } catch (error) {
+      assertCurrentLaunch()
+      console.warn('[nd-dsh] agent-browser prewarm failed; continuing DSH gateway boot:', error instanceof Error ? error.message : String(error))
+    } finally {
+      if (prewarmTimer) clearTimeout(prewarmTimer)
+    }
     assertCurrentLaunch()
 
     // The MCP server reads AGENT_BROWSER_CONFIG at startup; the file must

@@ -529,6 +529,7 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC.dshEvent, handler)
     },
     selectSession: (sessionId) => ipcRenderer.invoke(IPC.dshSelectSession, sessionId),
+    setVisibleSessions: (sessionIds) => ipcRenderer.invoke(IPC.dshSetVisibleSessions, sessionIds),
   },
   surface: {
     state: () => ipcRenderer.invoke(IPC.surfaceState),
@@ -577,6 +578,20 @@ const api: DesktopApi = {
     push: () => ipcRenderer.invoke(IPC.gitPush),
     pull: () => ipcRenderer.invoke(IPC.gitPull),
     fetch: () => ipcRenderer.invoke(IPC.gitFetch),
+    createCheckpoint: (sessionId, label) => ipcRenderer.invoke(IPC.gitCheckpointCreate, sessionId, label),
+    listCheckpoints: (sessionId) => ipcRenderer.invoke(IPC.gitCheckpointList, sessionId),
+    restoreCheckpoint: (input) => ipcRenderer.invoke(IPC.gitCheckpointRestore, input),
+    deleteCheckpoint: (sessionId, checkpointId) => ipcRenderer.invoke(IPC.gitCheckpointDelete, sessionId, checkpointId),
+    diffCheckpoint: (checkpointId, sessionId) => ipcRenderer.invoke(IPC.gitCheckpointDiff, checkpointId, sessionId),
+    worktreeCreate: (sessionId, label) => ipcRenderer.invoke(IPC.gitWorktreeCreate, sessionId, label),
+    worktreeList: () => ipcRenderer.invoke(IPC.gitWorktreeList),
+    worktreeGet: (sessionId) => ipcRenderer.invoke(IPC.gitWorktreeGet, sessionId),
+    worktreeStatus: (sessionId) => ipcRenderer.invoke(IPC.gitWorktreeStatus, sessionId),
+    worktreeApply: (sessionId, options) => ipcRenderer.invoke(IPC.gitWorktreeApply, sessionId, options),
+    worktreeRemove: (sessionId, options) => ipcRenderer.invoke(IPC.gitWorktreeRemove, sessionId, options),
+    prStatus: (remote) => ipcRenderer.invoke(IPC.gitPrStatus, remote),
+    createPr: (request) => ipcRenderer.invoke(IPC.gitCreatePr, request),
+    ship: (request) => ipcRenderer.invoke(IPC.gitShip, request),
     onState: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, state: Parameters<typeof listener>[0]) => listener(state)
       ipcRenderer.on(IPC.gitStateEvent, handler)

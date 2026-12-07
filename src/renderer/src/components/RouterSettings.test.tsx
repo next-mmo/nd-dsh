@@ -77,7 +77,7 @@ describe('RouterSettings UI', () => {
     expect(html).toContain('0 providers')
   })
 
-  it('renders the Antigravity safety controls in the Overview section', () => {
+  it('explains where to use Antigravity in the Overview section', () => {
     vi.stubGlobal('window', {
       ndDshRouter: {
         state: vi.fn().mockResolvedValue({ providers: [], combos: [], counters: { requests: 0, ok: 0, failed: 0 } }),
@@ -90,10 +90,8 @@ describe('RouterSettings UI', () => {
 
     const html = renderToStaticMarkup(<RouterSettings onError={() => undefined} subTab="overview" />)
 
-    expect(html).toContain('Antigravity safety')
-    expect(html).toContain('Consumer CLI lane')
-    expect(html).toContain('Approve the next AGY request')
-    expect(html).toContain('do not guarantee Google account safety')
+    expect(html).toContain('Use Antigravity in ND Chat')
+    expect(html).not.toContain('Approve the next AGY request')
   })
 
   it('renders sub-tabs with Playground but without External API in the navigation bar', () => {

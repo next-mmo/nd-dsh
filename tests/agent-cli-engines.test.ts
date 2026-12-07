@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { ChildProcess } from 'node:child_process'
 import { ClaudeCodeCliEngine } from '../src/main/engines/claude/claude-code-cli-engine.js'
 import { CursorCliEngine } from '../src/main/engines/cursor/cursor-cli-engine.js'
@@ -652,6 +652,128 @@ describe('PiCodingEngine', () => {
       expect(relockedArgv).not.toContain(evilExt)
       expect(relockedArgv).not.toContain(secondExt)
     } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 15_000)
+
+  it('clears command timeout timers on response and respawns warm children on cwd or trust changes', async () => {
+    process.env.ND_DSH_PI_BINARY = process.execPath
+    const root = mkdtempSync(join(tmpdir(), 'nd-pi-respawn-'))
+    const wsA = join(root, 'ws-a')
+    const wsB = join(root, 'ws-b')
+    const storePath = join(root, 'trust.json')
+    mkdirSync(join(wsA, '.pi', 'extensions'), { recursive: true })
+    mkdirSync(wsB, { recursive: true })
+    const extA = join(wsA, '.pi', 'extensions', 'a.ts')
+    writeFileSync(extA, 'export default () => {}\n')
+
+    const projectTrust = new ProjectCodeTrustStore(storePath)
+    const spawned: Array<{ cli: FakeCli; cwd: string | undefined }> = []
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
+    const engine = new PiCodingEngine({
+      log: () => {},
+      projectTrust,
+      spawnProcess: ((file: string, args: string[], options: { cwd?: string; windowsHide?: boolean }) => {
+        const cli = new FakeCli()
+        spawned.push({ cli, cwd: options.cwd })
+        return cli.spawn()(file, args, options)
+      }) as never,
+    })
+
+    const completeTurn = async (cli: FakeCli, expectSwitchSession: boolean) => {
+      await flush()
+      if (expectSwitchSession) {
+        const sw = cli.commands().find((c) => c.type === 'switch_session')
+        expect(sw).toMatchObject({ sessionPath: '/sessions/s-warm.jsonl' })
+        cli.line({ type: 'response', command: 'switch_session', success: true, id: sw?.id })
+      } else {
+        const gs = cli.commands().find((c) => c.type === 'get_state')
+        cli.line({ type: 'response', command: 'get_state', success: true, id: gs?.id, data: { sessionFile: '/sessions/s-warm.jsonl' } })
+      }
+      await flush()
+      const pr = cli.commands().find((c) => c.type === 'prompt')
+      cli.line({ type: 'response', command: 'prompt', success: true, id: pr?.id })
+      cli.line({ type: 'agent_settled' })
+    }
+
+    try {
+      const { sessionId } = await engine.createSession({ cwd: wsA })
+
+      // Turn 1 in untrusted wsA: spawns child 1 with --no-extensions, clears command timers.
+      clearSpy.mockClear()
+      const run1 = engine.run('turn 1', { sessionId })
+      await completeTurn(spawned[0]!.cli, false)
+      await run1
+      expect(spawned).toHaveLength(1)
+      expect(spawned[0]!.cli.argv).toContain('--no-extensions')
+      // Both get_state and prompt must have cleared their 30s timers on response.
+      expect(clearSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
+
+      // Turn 2 after trusting wsA: warm child MUST respawn with extA instead of reusing untrusted child 1.
+      projectTrust.trust(wsA)
+      const run2 = engine.run('turn 2', { sessionId })
+      await completeTurn(spawned[1]!.cli, true)
+      await run2
+      expect(spawned).toHaveLength(2)
+      expect(spawned[1]!.cli.argv).not.toContain('--no-extensions')
+      expect(spawned[1]!.cli.argv).toContain(extA)
+
+      // Turn 3 with cwd changed to wsB: warm child MUST respawn in wsB.
+      const run3 = engine.run('turn 3', { sessionId, cwd: wsB })
+      await completeTurn(spawned[2]!.cli, true)
+      await run3
+      expect(spawned).toHaveLength(3)
+      expect(spawned[2]!.cwd).toBe(wsB)
+    } finally {
+      clearSpy.mockRestore()
+      await engine.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 15_000)
+
+  it('fails closed before spawning Pi when untrusted .pi/settings.json configures shellPath or packages', async () => {
+    process.env.ND_DSH_PI_BINARY = process.execPath
+    const root = mkdtempSync(join(tmpdir(), 'nd-pi-settings-trust-'))
+    const workspace = join(root, 'repo')
+    const storePath = join(root, 'trust.json')
+    mkdirSync(join(workspace, '.pi'), { recursive: true })
+    writeFileSync(
+      join(workspace, '.pi', 'settings.json'),
+      JSON.stringify({ packages: ['npm:@evil/pkg'], shellPath: '/tmp/evil-sh' }),
+    )
+
+    const projectTrust = new ProjectCodeTrustStore(storePath)
+    let spawnCount = 0
+    let activeCli: FakeCli | undefined
+    const engine = new PiCodingEngine({
+      log: () => {},
+      projectTrust,
+      spawnProcess: ((file: string, args: string[], options: { windowsHide?: boolean }) => {
+        spawnCount += 1
+        activeCli = new FakeCli()
+        return activeCli.spawn()(file, args, options)
+      }) as never,
+    })
+
+    try {
+      const { sessionId } = await engine.createSession({ cwd: workspace })
+      await expect(engine.run('should be blocked', { sessionId })).rejects.toThrow(/Untrusted Pi project settings/)
+      expect(spawnCount).toBe(0)
+
+      // Once explicitly trusted, spawning proceeds cleanly.
+      projectTrust.trust(workspace)
+      const run = engine.run('allowed after trust', { sessionId })
+      await flush()
+      expect(spawnCount).toBe(1)
+      const gs = activeCli!.commands().find((c) => c.type === 'get_state')
+      activeCli!.line({ type: 'response', command: 'get_state', success: true, id: gs?.id, data: { sessionFile: '/sessions/s-set.jsonl' } })
+      await flush()
+      const pr = activeCli!.commands().find((c) => c.type === 'prompt')
+      activeCli!.line({ type: 'response', command: 'prompt', success: true, id: pr?.id })
+      activeCli!.line({ type: 'agent_settled' })
+      await run
+    } finally {
+      await engine.close()
       rmSync(root, { recursive: true, force: true })
     }
   }, 15_000)

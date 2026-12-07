@@ -17,6 +17,8 @@ interface ExplorerProps {
   onOpenFile(path: string): void
   onOpenDiff(relativePath: string, staged: boolean): void
   onError(message: string): void
+  onReviewAll?: (() => void) | undefined
+  onOpenUrl?: ((url: string) => void) | undefined
 }
 
 type ExplorerTab = 'files' | 'search' | 'git'
@@ -45,7 +47,7 @@ function sameEntries(current: WorkspaceEntry[], next: WorkspaceEntry[]): boolean
   })
 }
 
-export function Explorer({ workspace, workspaceSelected, selectedPath, onWorkspaceChanged, onOpenFile, onOpenDiff, onError }: ExplorerProps) {
+export function Explorer({ workspace, workspaceSelected, selectedPath, onWorkspaceChanged, onOpenFile, onOpenDiff, onError, onReviewAll, onOpenUrl }: ExplorerProps) {
   const [rootEntries, setRootEntries] = useState<WorkspaceEntry[]>([])
   const [error, setError] = useState<string>()
   const [activeTab, setActiveTab] = useState<ExplorerTab>('files')
@@ -286,6 +288,8 @@ export function Explorer({ workspace, workspaceSelected, selectedPath, onWorkspa
           onOpenFile={onOpenFile}
           onOpenDiff={onOpenDiff}
           onError={onError}
+          onReviewAll={onReviewAll}
+          onOpenUrl={onOpenUrl}
         />
       )}
     </aside>

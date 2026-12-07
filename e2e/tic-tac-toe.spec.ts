@@ -35,6 +35,10 @@ async function openGameView(page: Page): Promise<Frame> {
     await previous.click()
     await page.getByRole('dialog', { name: '3D Tic-Tac-Toe' }).waitFor({ state: 'hidden', timeout: 10_000 })
   }
+  // Closed views unload by default; wait out the previous iframe's teardown so
+  // the fresh dialog cannot race a stale frame's navigation.
+  await page.locator('iframe[title="3D Tic-Tac-Toe"]')
+    .waitFor({ state: 'detached', timeout: 10_000 }).catch(() => undefined)
 
   await openLauncher(page)
   const launcher = page.getByRole('dialog', { name: 'ND Quick Launcher' })
@@ -60,6 +64,8 @@ async function openGameView(page: Page): Promise<Frame> {
     }
     return ''
   }, { timeout: 15_000 }).toContain('nd-extension-ui://')
+  // Wait for game.js to bind its listeners and enable mode buttons before driving it.
+  await expect(frame!.locator('#mode-2p')).toBeEnabled({ timeout: 15_000 })
   return frame!
 }
 

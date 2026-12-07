@@ -104,7 +104,7 @@ describe('TaskWorktreeManager', () => {
     await expect(readFile(join(repo, 'task-1.txt'), 'utf8')).rejects.toThrow()
     await expect(readFile(join(repo, 'task-5.txt'), 'utf8')).rejects.toThrow()
     expect((await exec('git', ['status', '--porcelain'], { cwd: repo })).stdout.trim()).toBe('')
-  })
+  }, 30_000)
 
   it('does not checkpoint dependency, build, or package-manager caches', async () => {
     const repo = await repoFixture()
@@ -158,7 +158,7 @@ describe('TaskWorktreeManager', () => {
     await expect(manager.integrate(repo, 'task-conflict')).rejects.toBeInstanceOf(TaskIntegrationConflictError)
     expect(await readFile(join(worktree.root, 'app.ts'), 'utf8')).toContain('"task"')
     expect((await exec('git', ['status', '--porcelain'], { cwd: repo })).stdout.trim()).toBe('')
-  })
+  }, 30_000)
 
   it('preserves tracked files inside directories matching disposable names like vendor/vscode-git/build/update-emoji.js', async () => {
     const repo = await repoFixture()

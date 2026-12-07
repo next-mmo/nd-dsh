@@ -243,7 +243,10 @@ export const CHATGPT_DOM_TURNS_SCRIPT = `
     }
     if (legacyFallback && !nodes.length) {
       const headings = Array.from(document.querySelectorAll('main h1, main h2, main h3, main h4, main h5, main h6, main [role="heading"]'))
-        .filter((el) => !isHiddenChatGptNode(el));
+        // Accessible role headings ("You said:", "ChatGPT said:") can themselves
+        // carry the hidden attribute inside a visible turn; only skip headings
+        // inside a hidden ancestor workspace.
+        .filter((el) => !isHiddenChatGptNode(el.parentElement));
       const roleHeadings = headings.filter(el => /^(?:You said|ChatGPT said):?/i.test(el.textContent?.trim() || ''));
       for (const heading of roleHeadings) {
         const hRole = /^You said/i.test(heading.textContent?.trim() || '') ? 'user' : 'assistant';

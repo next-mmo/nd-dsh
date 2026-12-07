@@ -84,7 +84,6 @@ function elements(node: ReactNode, path = 'root'): TestElement[] {
 function render(props: {
   state: RouterState
   onError: (msg: string) => void
-  agyState?: import('../../../shared/router').RouterAgyState | null
 }): TestElement {
   hooks.enter('root')
   try {
@@ -146,6 +145,10 @@ describe('RouterPlayground', () => {
           accounts: [],
         },
         {
+          id: 'local', kind: 'openai-compatible', name: 'Local', baseUrl: 'http://localhost:8000',
+          models: ['model'], isActive: true, priority: 1, hasSecret: false, accounts: [],
+        },
+        {
           id: 'agy-1',
           kind: 'antigravity',
           name: 'Agy1',
@@ -169,7 +172,7 @@ describe('RouterPlayground', () => {
           id: 'combo-2',
           name: 'api-combo',
           strategy: 'priority',
-          models: [{ providerId: 'agy-1', model: 'gemini-3.8-flash-low' }],
+          models: [{ providerId: 'local', model: 'model' }],
           hiddenFromChat: false,
         },
       ],
@@ -267,7 +270,7 @@ describe('RouterPlayground', () => {
       { value: 'combos', label: 'Route combos' },
       { value: 'provider:chatgpt-web', label: 'ChatGPT Web · Web' },
       { value: 'provider:gemini-web', label: 'Gemini Web · Web' },
-      { value: 'provider:agy-1', label: 'Agy1' },
+      { value: 'provider:local', label: 'Local' },
     ])
 
     const routeSelect = findSelectByAriaLabel(tree, 'Playground route')
@@ -279,7 +282,7 @@ describe('RouterPlayground', () => {
       'model:chatgpt-web/default',
       'model:gemini-web/3.5 Flash-Lite',
       'model:gemini-web/3.8 Flash',
-      'model:agy-1/gemini-3.8-flash-low',
+      'model:local/model',
     ])
   })
 
@@ -339,90 +342,10 @@ describe('RouterPlayground', () => {
     expect(routeOptions.some((o) => o.value.includes('disabled-provider'))).toBe(false)
   })
 
-  it('excludes Antigravity provider when Antigravity lane is disabled', () => {
-    const onError = vi.fn()
-    const disabledAgy: import('../../../shared/router').RouterAgyState = {
-      policy: {
-        enabled: false,
-        manualApprovalRequired: true,
-        maxConcurrentJobs: 1,
-        maxJobsPerHour: 2,
-        maxJobsPerDay: 10,
-        maxTokensPerDay: 200000,
-        approvalTtlSecs: 600,
-        maxRetries: 0,
-        maxTimeoutSecs: 300,
-      },
-      locked: false,
-      lockReason: null,
-      window: { startMs: 0, jobs: 0, limit: 2 },
-      day: { startMs: 0, jobs: 0, jobsLimit: 10, tokens: 0, tokensLimit: 200000 },
-      pendingApprovals: 0,
-    }
-    const tree = render({ state: mockState, onError, agyState: disabledAgy })
-    const providerSelect = findSelectByAriaLabel(tree, 'Filter provider')!
-    const providerOptions = getOptions(providerSelect)
-    expect(providerOptions.some((o) => o.value === 'provider:agy-1')).toBe(false)
-
-    const routeSelect = findSelectByAriaLabel(tree, 'Playground route')!
-    const routeOptions = getOptions(routeSelect)
-    expect(routeOptions.some((o) => o.value === 'model:agy-1/gemini-3.8-flash-low')).toBe(false)
-  })
-
-  it('excludes Antigravity provider when Antigravity lane is locked', () => {
-    const onError = vi.fn()
-    const lockedAgy: import('../../../shared/router').RouterAgyState = {
-      policy: {
-        enabled: true,
-        manualApprovalRequired: true,
-        maxConcurrentJobs: 1,
-        maxJobsPerHour: 2,
-        maxJobsPerDay: 10,
-        maxTokensPerDay: 200000,
-        approvalTtlSecs: 600,
-        maxRetries: 0,
-        maxTimeoutSecs: 300,
-      },
-      locked: true,
-      lockReason: 'kill switch',
-      window: { startMs: 0, jobs: 0, limit: 2 },
-      day: { startMs: 0, jobs: 0, jobsLimit: 10, tokens: 0, tokensLimit: 200000 },
-      pendingApprovals: 0,
-    }
-    const tree = render({ state: mockState, onError, agyState: lockedAgy })
-    const providerSelect = findSelectByAriaLabel(tree, 'Filter provider')!
-    const providerOptions = getOptions(providerSelect)
-    expect(providerOptions.some((o) => o.value === 'provider:agy-1')).toBe(false)
-  })
-
-  it('includes Antigravity provider when Antigravity lane is enabled and unlocked', () => {
-    const onError = vi.fn()
-    const enabledAgy: import('../../../shared/router').RouterAgyState = {
-      policy: {
-        enabled: true,
-        manualApprovalRequired: true,
-        maxConcurrentJobs: 1,
-        maxJobsPerHour: 2,
-        maxJobsPerDay: 10,
-        maxTokensPerDay: 200000,
-        approvalTtlSecs: 600,
-        maxRetries: 0,
-        maxTimeoutSecs: 300,
-      },
-      locked: false,
-      lockReason: null,
-      window: { startMs: 0, jobs: 0, limit: 2 },
-      day: { startMs: 0, jobs: 0, jobsLimit: 10, tokens: 0, tokensLimit: 200000 },
-      pendingApprovals: 0,
-    }
-    const tree = render({ state: mockState, onError, agyState: enabledAgy })
-    const providerSelect = findSelectByAriaLabel(tree, 'Filter provider')!
-    const providerOptions = getOptions(providerSelect)
-    expect(providerOptions.some((o) => o.value === 'provider:agy-1')).toBe(true)
-
-    const routeSelect = findSelectByAriaLabel(tree, 'Playground route')!
-    const routeOptions = getOptions(routeSelect)
-    expect(routeOptions.some((o) => o.value === 'model:agy-1/gemini-3.8-flash-low')).toBe(true)
+  it('excludes a legacy Antigravity provider even if the saved record is active', () => {
+    const tree = render({ state: mockState, onError: vi.fn() })
+    const routes = getOptions(findSelectByAriaLabel(tree, 'Playground route')!)
+    expect(routes.some(option => option.value.includes('agy-1'))).toBe(false)
   })
 
   it('filters routes when a specific provider is selected', () => {
@@ -483,10 +406,10 @@ describe('RouterPlayground', () => {
     })
     expect(selectProfileMock).toHaveBeenCalledWith('work-profile')
 
-    // Switch provider filter to non-web provider: agy-1
+    // Switch provider filter to the local provider
     const providerSelect = findSelectByAriaLabel(tree, 'Filter provider')!
     ;(providerSelect.props.onChange as (e: unknown) => void)({
-      target: { value: 'provider:agy-1' },
+      target: { value: 'provider:local' },
     })
 
     tree = render({ state: mockState, onError })

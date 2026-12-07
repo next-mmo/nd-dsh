@@ -66,6 +66,8 @@ import { ProjectCodeTrustStore } from './security/project-code-trust.js'
 import { ZcodeCliEngine } from './engines/zcode/zcode-cli-engine.js'
 import { GitService } from './git/git-service.js'
 import { GitCli } from './git/git-cli.js'
+import { PrService } from './git/pr-service.js'
+import { SessionWorktreeService } from './git/session-worktree-service.js'
 import { HarnessService } from './harness/harness-service.js'
 import { SuperagentPrototypeService } from './prototypes/superagent-service.js'
 import { registerIpc } from './ipc.js'
@@ -97,6 +99,7 @@ import { registerTerminalIpc } from './terminal/ipc.js'
 import { NineRouterManagedRuntime } from './router/nine-router-managed.js'
 import { RouterService } from './router/router-service.js'
 import { WebLaneBridge } from './router/web-lane-bridge.js'
+import { SessionSubscriptionTracker } from './session-subscription.js'
 import { TerminalManager } from './terminal/terminal-manager.js'
 import { ProjectWorkspaceCoordinator } from './workspace/project-workspace-coordinator.js'
 import { ProjectRuntimeService } from './workspace/project-runtime.js'
@@ -134,6 +137,8 @@ let activeEngineRouter: EngineSessionRouter | undefined
 let activeRestApiService: NdRestApiService | undefined
 let activeNdPencil: NdPencilController | undefined
 let activeWebLaneBridge: WebLaneBridge | undefined
+let activeRouterService: RouterService | undefined
+let activeNineRouterManaged: NineRouterManagedRuntime | undefined
 let activeTerminalManager: TerminalManager | undefined
 let activeCore: CoreClient | undefined
 let activeExecutionCoordinator: ExecutionCoordinator | undefined
@@ -264,7 +269,9 @@ async function createWindow(cdpPort: number): Promise<void> {
   // once the router answers with combos. It waits until the engine router and
   // web bridge exist so ChatGPT Web / Gemini Web / DeepSeek Web lanes can be registered.
   const routerService = new RouterService(core, providers, join(userData, 'nd-router'))
+  activeRouterService = routerService
   const nineRouterManaged = new NineRouterManagedRuntime(core, join(userData, 'nd-router'))
+  activeNineRouterManaged = nineRouterManaged
   await nineRouterManaged.initialize()
   markStartup('core-ready')
   activeCore = core
@@ -586,11 +593,14 @@ async function createWindow(cdpPort: number): Promise<void> {
   activeClaudeEngine = claudeEngine
   let nativeAgent: NdNativeEngine
   let taskWorktrees: TaskWorktreeManager | undefined
+  let sessionWorktrees: SessionWorktreeService | undefined
+  const ownsAnyWorktree = (cwd: string): boolean =>
+    taskWorktrees?.ownsRoot(cwd) === true || sessionWorktrees?.ownsRoot(cwd) === true
   const nativeBroker = new NdNativeToolBroker({
     core,
     browser: browserPlatform,
     workspace,
-    ownsWorktree: (cwd) => taskWorktrees?.ownsRoot(cwd) === true,
+    ownsWorktree: ownsAnyWorktree,
     engine: () => nativeAgent,
   })
   await nativeBroker.reconcile().then((count) => {
@@ -711,11 +721,21 @@ async function createWindow(cdpPort: number): Promise<void> {
   await ndPencil.initialize()
   const coreWorktreeGit = createCoreWorktreeGit(core)
   taskWorktrees = new TaskWorktreeManager(coreWorktreeGit)
-  // Task worktrees are ND's own isolated checkouts for this project, so the
-  // engine router admits them by the exact roots ND created — never by a path
-  // shape a caller could construct.
-  engineRouter.setWorktreeGuard((cwd) => taskWorktrees.ownsRoot(cwd))
-  harness.setSessionCwdGuard((cwd) => taskWorktrees.ownsRoot(cwd))
+  sessionWorktrees = new SessionWorktreeService({
+    runGit: coreWorktreeGit,
+    storePath: join(userData, 'session-worktrees.json'),
+  })
+  const prService = new PrService(git)
+  // Task and interactive chat worktrees are ND's own isolated checkouts for
+  // this project, so the engine router admits them by the exact roots ND
+  // created — never by a path shape a caller could construct.
+  engineRouter.setWorktreeGuard(ownsAnyWorktree)
+  harness.setSessionCwdGuard(ownsAnyWorktree)
+  engineRouter.setSessionWorktreeResolver((sessionId) => sessionWorktrees?.get(sessionId)?.worktreePath)
+  engineRouter.setTurnCheckpointHook(async (ctx) => {
+    const cwdOverride = sessionWorktrees?.ownsRoot(ctx.cwd) ? ctx.cwd : undefined
+    await git.createCheckpoint(ctx.sessionId, ctx.label, cwdOverride)
+  })
   const decisionSupport = createDecisionSupportFromEnv(process.env, fetch, core)
   const organization = new OrganizationOrchestrator(organizationStore, harness, workspace, engines, engineRouter, projectRuntime, capabilities, executionCoordinator, taskWorktrees, core, { spawnProcess: unscopedCoreSpawn, stopProcess: stopCoreManagedChildProcess, runGit: coreWorktreeGit }, browserPlatform, decisionSupport)
   const approvalGate = new OrganizationApprovalGate(organizationStore, engineRouter, core)
@@ -734,8 +754,8 @@ async function createWindow(cdpPort: number): Promise<void> {
   // from the sidecar's declared capabilities, because `binaryVersion` is a static
   // `CARGO_PKG_VERSION` and cannot tell a fresh build from a stale one.
   const coreOsTheme = createCoreOsTheme(core)
-  let currentActiveSessionId: string | undefined
-  const disposeIpc = registerIpc({ window, preloadPath: preload, launcherPopup, shortcuts: shortcutRegistry, browser, browserPlatform, mediaDownloadSpawn, stopProcess: stopCoreManagedChildProcess, dshSurface, engines, engineRouter, nativeToolBroker: nativeBroker, ownsWorktree: (cwd) => taskWorktrees?.ownsRoot(cwd) === true, harness, superagentPrototype, projectWorkspace, workspaces, theme, providers, externalElements, recentPicks, git, corePackageSnapshot: createCorePackageSnapshot(core), coreGit: coreGit.exec.bind(coreGit), coreMedia, coreClipboard, coreMediaKeys, coreSystemVolume, coreInput, coreVault, coreApiHttp, coreOsTheme, coreDisk: createCoreDiskScan(core), coreComputer: createCoreComputer(core), phoneAudioCaptureGate, qa, sessionArchive, usageLedger, capabilities, organizationStore, nineRouterManaged, routerService, onSessionSelected: (id) => { currentActiveSessionId = id } })
+  const sessionSubscriptions = new SessionSubscriptionTracker()
+  const disposeIpc = registerIpc({ window, preloadPath: preload, launcherPopup, shortcuts: shortcutRegistry, browser, browserPlatform, mediaDownloadSpawn, stopProcess: stopCoreManagedChildProcess, dshSurface, engines, engineRouter, nativeToolBroker: nativeBroker, ownsWorktree: ownsAnyWorktree, harness, superagentPrototype, projectWorkspace, workspaces, theme, providers, externalElements, recentPicks, git, sessionWorktrees, prService, corePackageSnapshot: createCorePackageSnapshot(core), coreGit: coreGit.exec.bind(coreGit), coreMedia, coreClipboard, coreMediaKeys, coreSystemVolume, coreInput, coreVault, coreApiHttp, coreOsTheme, coreDisk: createCoreDiskScan(core), coreComputer: createCoreComputer(core), phoneAudioCaptureGate, qa, sessionArchive, usageLedger, capabilities, organizationStore, nineRouterManaged, routerService, onSessionSelected: (id) => { sessionSubscriptions.selectSingle(id) }, onVisibleSessionsChanged: (ids) => { sessionSubscriptions.setVisible(ids) } })
   if (nativeAgent.ready() && nativeAgent.hasPersistedSessions()) {
     void nativeAgent.start().catch((error) => {
       console.warn('ND Agent private runtime could not initialize:', error instanceof Error ? error.message : String(error))
@@ -869,23 +889,7 @@ async function createWindow(cdpPort: number): Promise<void> {
       return
     }
 
-    const isBackgroundSession =
-      frame.sessionId !== undefined &&
-      frame.sessionId !== currentActiveSessionId &&
-      (currentActiveSessionId !== undefined || organizationStore.runBySession(frame.sessionId) !== undefined)
-    const isBackgroundStreamingDelta = (
-      isBackgroundSession &&
-      frame.kind === 'session-event' &&
-      frame.event !== undefined &&
-      (frame.event.type === 'assistant/chunk' ||
-       frame.event.type === 'assistant/message' ||
-       frame.event.type === 'agent/thought' ||
-       frame.event.type === 'agent/reasoning' ||
-       frame.event.type === 'agent/status' ||
-       frame.event.type === 'tool/call' ||
-       frame.event.type === 'tool/result')
-    )
-    if (isBackgroundStreamingDelta) {
+    if (sessionSubscriptions.shouldDropFrame(frame, (sid) => organizationStore.runBySession(sid) !== undefined)) {
       return
     }
 
@@ -1141,8 +1145,8 @@ async function createWindow(cdpPort: number): Promise<void> {
     browserCompanion.setListener(undefined)
     disposeDesignIpc()
     disposeTerminalIpc()
-    void nineRouterManaged.dispose().catch((error) => console.error('9Router cleanup failed:', error))
-    void routerService.dispose().catch((error) => console.error('Router cleanup failed:', error))
+    if (activeNineRouterManaged === nineRouterManaged) { activeNineRouterManaged = undefined; beginNineRouterClose(nineRouterManaged) }
+    if (activeRouterService === routerService) { activeRouterService = undefined; beginRouterServiceClose(routerService) }
     superagentPrototype.dispose()
     disposeIpc()
     disposeCoreReady()
@@ -1159,24 +1163,17 @@ async function createWindow(cdpPort: number): Promise<void> {
     if (activeBrowserCompanion === browserCompanion) { activeBrowserCompanion = undefined; beginBrowserCompanionClose(browserCompanion) }
     dshSurface.destroy()
     if (mainWindow === window) mainWindow = undefined
-    if (activeHarness === harness) activeHarness = undefined
-    if (activeCodexEngine === codexEngine) activeCodexEngine = undefined
-    if (activeAntigravityEngine === antigravityEngine) activeAntigravityEngine = undefined
-    if (activeZcodeEngine === zcodeEngine) activeZcodeEngine = undefined
-    if (activePiEngine === piEngine) activePiEngine = undefined
-    if (activeCursorEngine === cursorEngine) activeCursorEngine = undefined
-    if (activeClaudeEngine === claudeEngine) activeClaudeEngine = undefined
     if (activeTerminalManager === terminalManager) { activeTerminalManager = undefined; beginTerminalClose(terminalManager) }
     if (activeExecutionCoordinator === executionCoordinator) { activeExecutionCoordinator = undefined; beginExecutionCoordinatorClose(executionCoordinator) }
+    if (activeCodexEngine === codexEngine) { activeCodexEngine = undefined; beginCodexClose(codexEngine) }
+    if (activeAntigravityEngine === antigravityEngine) { activeAntigravityEngine = undefined; beginAntigravityClose(antigravityEngine) }
+    if (activeZcodeEngine === zcodeEngine) { activeZcodeEngine = undefined; beginZcodeClose(zcodeEngine) }
+    if (activePiEngine === piEngine) { activePiEngine = undefined; beginPiClose(piEngine) }
+    if (activeCursorEngine === cursorEngine) { activeCursorEngine = undefined; beginCursorClose(cursorEngine) }
+    if (activeClaudeEngine === claudeEngine) { activeClaudeEngine = undefined; beginClaudeClose(claudeEngine) }
+    if (activeHarness === harness) { activeHarness = undefined; beginHarnessClose(harness) }
     const coreToClose = core && activeCore === core ? core : undefined
     if (coreToClose) activeCore = undefined
-    beginCodexClose(codexEngine)
-    beginAntigravityClose(antigravityEngine)
-    beginZcodeClose(zcodeEngine)
-    beginPiClose(piEngine)
-    beginCursorClose(cursorEngine)
-    beginClaudeClose(claudeEngine)
-    beginHarnessClose(harness)
     if (coreToClose) beginCoreCloseAfterTrackedServices(coreToClose)
   })
 }
@@ -1298,6 +1295,16 @@ app.on('before-quit', (event) => {
     const webLaneBridge = activeWebLaneBridge
     activeWebLaneBridge = undefined
     beginWebLaneBridgeClose(webLaneBridge)
+  }
+  if (activeNineRouterManaged) {
+    const nineRouterManaged = activeNineRouterManaged
+    activeNineRouterManaged = undefined
+    beginNineRouterClose(nineRouterManaged)
+  }
+  if (activeRouterService) {
+    const routerService = activeRouterService
+    activeRouterService = undefined
+    beginRouterServiceClose(routerService)
   }
   if (activeEngineRouter) {
     const engineRouter = activeEngineRouter
@@ -1462,6 +1469,14 @@ function beginEngineRouterClose(engineRouter: EngineSessionRouter): void {
 
 function beginWebLaneBridgeClose(bridge: WebLaneBridge): void {
   trackClose(bridge.stop().catch((error) => console.error('Failed to close the ND Router web bridge cleanly:', error)))
+}
+
+function beginNineRouterClose(nineRouterManaged: NineRouterManagedRuntime): void {
+  trackClose(nineRouterManaged.dispose().catch((error) => console.error('9Router cleanup failed:', error)))
+}
+
+function beginRouterServiceClose(routerService: RouterService): void {
+  trackClose(routerService.dispose().catch((error) => console.error('Router cleanup failed:', error)))
 }
 
 function beginRestApiClose(restApi: NdRestApiService): void {

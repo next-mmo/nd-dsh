@@ -171,7 +171,10 @@ test('Gateway settings: gateway state surface renders without errors', async () 
 
 test('Source Control: commit message input and branch controls are functional', async () => {
   const { page } = launched
+  // Explorer (and its Source Control tab) lives in the Coding workspace profile.
+  await page.getByRole('group', { name: 'Workspace profile' }).getByRole('button', { name: 'CODING', exact: true }).click()
   await page.getByRole('navigation', { name: 'ND-DSH navigation' }).getByTitle('Agent').click()
+  await page.getByRole('tablist', { name: 'Agent workspace panes' }).getByRole('button', { name: 'Files' }).click()
 
   // Switch to Source Control tab.
   const gitTab = page.getByRole('button', { name: 'Source Control' })
@@ -362,7 +365,7 @@ test('Chat: create a session and verify the composer is ready', async () => {
   await page.getByRole('navigation', { name: 'ND-DSH navigation' }).getByTitle('Agent').click()
 
   // Verify the chat composer textarea is present.
-  const textarea = page.getByPlaceholder('Ask the agent to work here — @ files/browser targets, / skills')
+  const textarea = page.getByPlaceholder('Ask the agent to build, debug, or edit code — @ files, / skills')
   await expect(textarea).toBeVisible()
 
   // Type a message — the send button should enable when text is entered.
@@ -412,7 +415,7 @@ test('Explorer: Files tab shows workspace root entries', async () => {
   await page.getByRole('navigation', { name: 'ND-DSH navigation' }).getByTitle('Agent').click()
 
   // Files tab is the default in the Agent explorer.
-  const filesTab = page.getByRole('button', { name: 'Files' })
+  const filesTab = page.getByRole('tablist', { name: 'Agent workspace panes' }).getByRole('button', { name: 'Files', exact: true })
   await expect(filesTab).toBeVisible()
   await filesTab.click()
 

@@ -15,9 +15,6 @@ import {
   type RouterTtsProviderKind,
   providerAuthMode,
   providerCategory,
-  type RouterAgyApproval,
-  type RouterAgyCategory,
-  type RouterAgyState,
   type RouterAgyUsageSummary,
   type RouterComboEntry,
   type RouterProviderInput,
@@ -105,11 +102,7 @@ const NO_COUNTERS = { requests: 0, ok: 0, failed: 0, lastError: null as string |
 export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, onSelectTab }: RouterSettingsProps) {
   const [state, setState] = useState<RouterState | null>(null)
   const [usage, setUsage] = useState<RouterUsageSummary | null>(null)
-  const [agyState, setAgyState] = useState<RouterAgyState | null>(null)
   const [agyUsage, setAgyUsage] = useState<RouterAgyUsageSummary | null>(null)
-  const [agyBusy, setAgyBusy] = useState(false)
-  const [agyCategory, setAgyCategory] = useState<RouterAgyCategory>('coding')
-  const [agyApproval, setAgyApproval] = useState<RouterAgyApproval | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [tests, setTests] = useState<Record<string, RouterTestResult>>({})
   const [internalSubTab, setInternalSubTab] = useState<RouterSubTab>(routerSubTabFromLocation)
@@ -161,12 +154,10 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
       try {
         const next = await window.ndDshRouter.state()
         const summary = await window.ndDshRouter.usage()
-        const agy = await window.ndDshRouter.agyPolicy()
         const agySummary = await window.ndDshRouter.agyUsage()
         if (!mounted) return
         setState(next)
         setUsage(summary)
-        setAgyState(agy)
         setAgyUsage(agySummary)
       } catch (cause) {
         onError(message(cause))
@@ -176,31 +167,7 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
   }, [onError])
 
   const refreshAgy = (): void => {
-    void window.ndDshRouter.agyPolicy().then(setAgyState).catch((cause) => onError(message(cause)))
     void window.ndDshRouter.agyUsage().then(setAgyUsage).catch((cause) => onError(message(cause)))
-  }
-
-  const updateAgy = (action: () => Promise<RouterAgyState>): void => {
-    setAgyBusy(true)
-    void action()
-      .then(async (next) => {
-        setAgyState(next)
-        refreshAgy()
-        setState(await window.ndDshRouter.state())
-      })
-      .catch((cause) => onError(message(cause)))
-      .finally(() => setAgyBusy(false))
-  }
-
-  const approveAgy = (): void => {
-    setAgyBusy(true)
-    void window.ndDshRouter.createAgyApproval(agyCategory)
-      .then((approval) => {
-        setAgyApproval(approval)
-        refreshAgy()
-      })
-      .catch((cause) => onError(message(cause)))
-      .finally(() => setAgyBusy(false))
   }
 
   const apply = (key: string, action: () => Promise<RouterState>): void => {
@@ -433,7 +400,7 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
 
       {activeSubTab === 'playground' ? (
         <div className="flex min-h-0 flex-1 flex-col p-2.5">
-          <RouterPlayground state={state} onError={onError} embedded agyState={agyState} />
+          <RouterPlayground state={state} onError={onError} embedded />
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto px-[26px] pb-[42px] pt-1.5">
@@ -502,90 +469,7 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
               </div>
             </SettingsSection>
 
-            <SettingsSection title="Antigravity safety">
-              <div className="space-y-1.5">
-                <SettingsRow>
-                  <div className={rowStack}>
-                    <span className="flex items-center gap-2">
-                      <strong className={rowTitle}>Consumer CLI lane</strong>
-                      <StatusChip warn={agyState?.locked === true} neutral>
-                        {agyState?.locked ? 'Locked' : agyState?.policy.enabled ? 'Enabled' : 'Off'}
-                      </StatusChip>
-                      <StatusChip neutral>Manual only</StatusChip>
-                    </span>
-                    <span className={rowDesc}>
-                      Runs your installed agy CLI with CLI-owned credentials. Off by default; every routed job needs a
-                      one-shot approval and hard hourly/daily/token budgets apply. Local access and low volume do not
-                      guarantee Google account safety.
-                    </span>
-                    {agyState?.lockReason ? <span className={rowPathText}>{agyState.lockReason}</span> : null}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {agyState?.locked ? (
-                      <SettingsButton disabled={agyBusy} onClick={() => updateAgy(() => window.ndDshRouter.setAgyEnabled(true))}>
-                        Re-arm lane
-                      </SettingsButton>
-                    ) : agyState?.policy.enabled ? (
-                      <SettingsButton disabled={agyBusy} onClick={() => updateAgy(() => window.ndDshRouter.setAgyEnabled(false))}>
-                        Lock now
-                      </SettingsButton>
-                    ) : null}
-                    <Switch
-                      aria-label="Antigravity lane enabled"
-                      checked={agyState?.policy.enabled ?? false}
-                      disabled={agyBusy || !agyState}
-                      onCheckedChange={(enabled) => updateAgy(() => window.ndDshRouter.setAgyPolicy({ enabled }))}
-                    />
-                  </div>
-                </SettingsRow>
-                <SettingsRow>
-                  <div className={rowStack}>
-                    <strong className={rowTitle}>Approve the next AGY request</strong>
-                    <span className={rowDesc}>
-                      Creates a single-use token for one request. The playground attaches it automatically; other local
-                      callers send the x-nd-agy-approval header. Expires after {agyState?.policy.approvalTtlSecs ?? 600}
-                      {' '}seconds.
-                    </span>
-                    {agyApproval ? (
-                      <span className={rowPathText}>
-                        {agyApproval.category} · {agyApproval.token} · expires{' '}
-                        {new Date(agyApproval.expiresAtMs).toLocaleTimeString()}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <select
-                      className="h-7 rounded-md border border-border bg-background px-2 text-[11px]"
-                      value={agyCategory}
-                      disabled={agyBusy}
-                      onChange={(event) => setAgyCategory(event.target.value as RouterAgyCategory)}
-                    >
-                      <option value="coding">Coding</option>
-                      <option value="review">Review</option>
-                      <option value="translation">Translation</option>
-                    </select>
-                    <SettingsButton
-                      disabled={agyBusy || !agyState?.policy.enabled || agyState?.locked === true}
-                      onClick={approveAgy}
-                    >
-                      Approve one job
-                    </SettingsButton>
-                  </div>
-                </SettingsRow>
-                <SettingsRow>
-                  <div className={rowStack}>
-                    <strong className={rowTitle}>Budgets</strong>
-                    <span className={rowDesc}>
-                      {agyState
-                        ? `${agyState.window.jobs}/${agyState.window.limit} this hour · ${agyState.day.jobs}/${agyState.day.jobsLimit} today · ${agyState.day.tokens.toLocaleString()}${agyState.day.tokensLimit > 0 ? `/${agyState.day.tokensLimit.toLocaleString()}` : ''} tokens`
-                        : 'Loading…'}
-                      {agyState && agyState.pendingApprovals > 0 ? ` · ${plural(agyState.pendingApprovals, 'pending approval')}` : ''}
-                    </span>
-                  </div>
-                  <span className={rowValueText}>1 concurrent max</span>
-                </SettingsRow>
-              </div>
-            </SettingsSection>
+            <SettingsNote>Use Antigravity in ND Chat with the official CLI. For Gemini in ND Router, add Google AI Studio as a provider.</SettingsNote>
 
             <div className="mt-1.5 grid grid-cols-3 gap-1.5">
               <StatTile
@@ -640,7 +524,7 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
 
             <SettingsNote>
               Free lanes first: point an OpenAI-compatible provider at a local plugin gateway (for example dsh-our-free-model),
-              or add Antigravity, Qoder CLI, ChatGPT Web, Gemini Web, or DeepSeek Web. Prompt Shield still runs before anything leaves ND.
+              or add Qoder CLI, ChatGPT Web, Gemini Web, or DeepSeek Web. Prompt Shield still runs before anything leaves ND.
             </SettingsNote>
           </>
         )}
@@ -671,10 +555,6 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
                     test={tests[provider.id]}
                     onToggle={(enabled) => apply(`toggle:${provider.id}`, async () => {
                       const next = await window.ndDshRouter.saveProvider({ id: provider.id, isActive: enabled })
-                      if (provider.kind === 'antigravity') {
-                        await window.ndDshRouter.setAgyPolicy({ enabled })
-                        refreshAgy()
-                      }
                       return next
                     })}
                     onTest={() => runTest(provider.id)}
@@ -682,9 +562,7 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
                     onAddAccount={(input) => apply(`account:${provider.id}`, () => window.ndDshRouter.saveAccount({
                       providerId: provider.id,
                       label: input.label,
-                      ...(provider.kind === 'antigravity'
-                        ? { kind: 'cli' as const, selector: input.selector }
-                        : provider.kind === 'qoder'
+                      ...(provider.kind === 'qoder'
                           ? {
                               kind: 'cli' as const,
                               ...(input.apiKey ? { apiKey: input.apiKey } : {}),
@@ -693,25 +571,11 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
                           : { apiKey: input.apiKey }),
                     }))}
                     onRemoveAccount={(accountId) => apply(`account-remove:${provider.id}`, () => window.ndDshRouter.deleteAccount(provider.id, accountId))}
-                    onGoogleConnect={(mode) => new Promise<string>((resolve, reject) => {
-                      setBusy(`google:${provider.id}`)
-                      void window.ndDshRouter.googleConnect(provider.id, mode)
-                        .then(async (result) => {
-                          setState(result.state)
-                          setUsage(await window.ndDshRouter.usage())
-                          resolve(result.email)
-                        })
-                        .catch((cause) => {
-                          onError(message(cause))
-                          reject(cause)
-                        })
-                        .finally(() => setBusy(null))
-                    })}
                   />
                 ))}
 
                 {providers.length === 0 ? (
-                  <SettingsNote>No providers yet. Click &ldquo;Add provider&rdquo; to connect an OpenAI-compatible endpoint, CLI lane (Trae, Claude Code, Antigravity, Qoder), or web chat lane.</SettingsNote>
+                  <SettingsNote>No providers yet. Click &ldquo;Add provider&rdquo; to connect an OpenAI-compatible endpoint, CLI lane (Trae, Claude Code, Qoder), or web chat lane.</SettingsNote>
                 ) : null}
               </div>
             </SettingsSection>
@@ -949,7 +813,7 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
                     ))
                   : null}
                 {agyUsage && agyUsage.recent.length === 0 ? (
-                  <SettingsNote>No Antigravity activity yet. Blocked and failed requests appear here without prompt content.</SettingsNote>
+                  <SettingsNote>No historical Antigravity Router activity.</SettingsNote>
                 ) : null}
               </div>
             </SettingsSection>
@@ -1001,7 +865,6 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
                   <option value="openai-compatible">OpenAI-compatible</option>
                 </optgroup>
                 <optgroup label="CLI (Command Line Tools)">
-                  <option value="antigravity">Antigravity (agy CLI)</option>
                   <option value="qoder">Qoder CLI</option>
                   <option value="claude-code-cli">Claude Code CLI</option>
                   <option value="codex-cli">Codex CLI</option>
@@ -1041,7 +904,7 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
                     ? 'Web chat lane: uses the embedded browser session; no key is stored.'
                     : providerKind === 'ai-studio'
                       ? 'API & Live lane: Google AI Studio Gemini models including realtime Live voice (gemini-3.8-live).'
-                      : providerKind === 'antigravity' || providerKind === 'qoder'
+                      : providerKind === 'qoder'
                         ? 'CLI lane: uses local command-line tools and OS credentials.'
                         : 'API lane: OpenAI-compatible endpoint with optional API key.'}
               </span>
@@ -1084,7 +947,7 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
               <label className="text-[11px] font-semibold text-foreground">Models</label>
               <Input
                 aria-label="Provider models"
-                placeholder={providerKind === 'ai-studio' ? 'Models, e.g. gemini-2.5-flash, gemini-3.8-live, gemini-2.5-pro' : providerKind === 'antigravity' ? 'Models, e.g. gemini-3.8-flash-medium, claude-sonnet-5-5-medium (from `agy models`)' : providerKind === 'qoder' ? 'Models, e.g. auto, lite, performance (from `qoder --list-models`)' : isRouterWebProviderKind(providerKind) ? `Modes, e.g. ${ROUTER_WEB_LANE_MODELS[providerKind].join(', ')}` : 'Models (comma separated, optional)'}
+                placeholder={providerKind === 'ai-studio' ? 'Models, e.g. gemini-2.5-flash, gemini-3.8-live, gemini-2.5-pro' : providerKind === 'qoder' ? 'Models, e.g. auto, lite, performance (from `qoder --list-models`)' : isRouterWebProviderKind(providerKind) ? `Modes, e.g. ${ROUTER_WEB_LANE_MODELS[providerKind].join(', ')}` : 'Models (comma separated, optional)'}
                 value={providerModels}
                 disabled={disabled || draftPing.testing}
                 onChange={(event) => {
@@ -1127,12 +990,7 @@ export function RouterSettings({ onError, subTab: propSubTab, onSelectSubTab, on
               </div>
             ) : null}
 
-            {providerKind === 'antigravity' ? (
-              <span className="text-[11px] leading-relaxed text-muted-foreground">
-                Runs your installed agy CLI — it owns the Google sign-in, ND never sees tokens. Account entries below
-                carry the AGY_ACCOUNT name so per-account routing activates as soon as the CLI honors them.
-              </span>
-            ) : providerKind === 'qoder' ? (
+            {providerKind === 'qoder' ? (
               <span className="text-[11px] leading-relaxed text-muted-foreground">
                 Runs your installed qoder CLI — each account selects its own profile folder (QODER_CONFIG_DIR) and/or
                 a personal access token. ND never reads the CLI's stored tokens.
@@ -1225,7 +1083,6 @@ function ProviderRow({
   onRemove,
   onAddAccount,
   onRemoveAccount,
-  onGoogleConnect,
 }: {
   provider: RouterProviderView
   disabled: boolean
@@ -1234,9 +1091,8 @@ function ProviderRow({
   onToggle(enabled: boolean): void
   onTest(): void
   onRemove(): void
-  onAddAccount(input: { label: string; apiKey: string; selector: string; configDir: string }): void
+  onAddAccount(input: { label: string; apiKey: string; configDir: string }): void
   onRemoveAccount(accountId: string): void
-  onGoogleConnect(mode: 'browser' | 'existing'): Promise<string>
 }) {
   const isAgy = provider.kind === 'antigravity'
   const isQoder = provider.kind === 'qoder'
@@ -1244,26 +1100,7 @@ function ProviderRow({
   const isTts = isRouterTtsProviderKind(provider.kind)
   const [label, setLabel] = useState('')
   const [key, setKey] = useState('')
-  const [selector, setSelector] = useState('')
   const [configDir, setConfigDir] = useState('')
-  const [googleNotice, setGoogleNotice] = useState('')
-  const [existingGoogle, setExistingGoogle] = useState('')
-
-  useEffect(() => {
-    if (!isAgy) return
-    let alive = true
-    void window.ndDshRouter.googleExistingAccount()
-      .then((value) => { if (alive) setExistingGoogle(value.email ?? '') })
-      .catch(() => undefined)
-    return () => { alive = false }
-  }, [isAgy, busy])
-
-  const connectGoogle = (mode: 'browser' | 'existing'): void => {
-    setGoogleNotice('')
-    void onGoogleConnect(mode)
-      .then((email) => setGoogleNotice(`Connected ${email}`))
-      .catch(() => undefined)
-  }
   return (
     <div className="rounded-lg border border-border-soft bg-surface-1 px-[13px] py-[11px]">
       <div className="flex min-w-0 items-start justify-between gap-4">
@@ -1282,7 +1119,7 @@ function ProviderRow({
             </span>
             <span className={rowPathText}>
               {isAgy
-                ? 'agy CLI · Google OAuth accounts or Antigravity app sign-in'
+                ? 'Retired Router provider. Use Antigravity in ND Chat.'
                 : isQoder
                   ? 'qoder CLI (per-account profiles or personal access tokens)'
                   : isTts
@@ -1302,8 +1139,8 @@ function ProviderRow({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Switch aria-label={`Enable ${provider.name}`} checked={provider.isActive} disabled={disabled} onCheckedChange={onToggle} />
-          <SettingsButton disabled={disabled || busy === `test:${provider.id}`} onClick={onTest}>
+          <Switch aria-label={`Enable ${provider.name}`} checked={provider.isActive && !isAgy} disabled={disabled || isAgy} onCheckedChange={onToggle} />
+          <SettingsButton disabled={disabled || isAgy || busy === `test:${provider.id}`} onClick={onTest}>
             {busy === `test:${provider.id}` ? 'Testing…' : 'Test'}
           </SettingsButton>
           <SettingsButton disabled={disabled} onClick={onRemove}>Remove</SettingsButton>
@@ -1317,7 +1154,6 @@ function ProviderRow({
               <span className="flex min-w-0 items-center gap-2">
                 <span className="text-[10px] font-semibold text-soft">{account.label}</span>
                 <StatusChip neutral>{account.kind}</StatusChip>
-                {account.envDir?.includes('google-oauth') ? <StatusChip neutral>Google OAuth</StatusChip> : null}
                 {account.selector ? <span className={rowPathText}>{account.selector}</span> : null}
                 {account.envDir ? <span className={rowPathText}>{account.envDir}</span> : null}
                 {account.lastStatus ? <span className={rowPathText}>{account.lastStatus}</span> : null}
@@ -1328,47 +1164,19 @@ function ProviderRow({
         </div>
       ) : null}
 
-      {isAgy ? (
-        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border-soft pt-2">
-          <SettingsButton
-            disabled={disabled || busy === `google:${provider.id}`}
-            onClick={() => connectGoogle('browser')}
-          >
-            {busy === `google:${provider.id}` ? 'Waiting for Google…' : 'Connect Google account'}
-          </SettingsButton>
-          {existingGoogle ? (
-            <SettingsButton
-              disabled={disabled || busy === `google:${provider.id}`}
-              onClick={() => connectGoogle('existing')}
-            >
-              Use signed-in Google account ({existingGoogle})
-            </SettingsButton>
-          ) : null}
-          <span className={rowDesc}>
-            Browser sign-in. Repeat to add another Google account; ND writes the credentials file the agy CLI uses.
-          </span>
-          {googleNotice ? <span className={rowDesc}>{googleNotice}</span> : null}
-        </div>
-      ) : null}
-
-      {!isWeb && !isTts ? (
+      {!isAgy && !isWeb && !isTts ? (
         <div className="mt-2 flex items-center gap-2 border-t border-border-soft pt-2">
           <Input aria-label={`${provider.name} account label`} placeholder="Account label" value={label} disabled={disabled} onChange={(event) => setLabel(event.target.value)} className="max-w-[180px]" />
-          {isAgy ? (
-            <Input aria-label={`${provider.name} agy account name`} placeholder="agy account name, e.g. account-2" value={selector} disabled={disabled} onChange={(event) => setSelector(event.target.value)} className="max-w-[220px] font-mono text-[11px]" />
-          ) : (
-            <Input aria-label={`${provider.name} account API key`} type="password" autoComplete="off" placeholder={isQoder ? 'Personal access token (optional)' : 'Account API key'} value={key} disabled={disabled} onChange={(event) => setKey(event.target.value)} className="max-w-[220px]" />
-          )}
+          <Input aria-label={`${provider.name} account API key`} type="password" autoComplete="off" placeholder={isQoder ? 'Personal access token (optional)' : 'Account API key'} value={key} disabled={disabled} onChange={(event) => setKey(event.target.value)} className="max-w-[220px]" />
           {isQoder ? (
             <Input aria-label={`${provider.name} CLI config dir`} placeholder="CLI profile dir (QODER_CONFIG_DIR)" value={configDir} disabled={disabled} onChange={(event) => setConfigDir(event.target.value)} className="max-w-[240px] font-mono text-[11px]" />
           ) : null}
           <SettingsButton
-            disabled={disabled || !label.trim() || (isAgy ? !selector.trim() : isQoder ? !key.trim() && !configDir.trim() : !key.trim())}
+            disabled={disabled || !label.trim() || (isQoder ? !key.trim() && !configDir.trim() : !key.trim())}
             onClick={() => {
-              onAddAccount({ label: label.trim(), apiKey: key.trim(), selector: selector.trim(), configDir: configDir.trim() })
+              onAddAccount({ label: label.trim(), apiKey: key.trim(), configDir: configDir.trim() })
               setLabel('')
               setKey('')
-              setSelector('')
               setConfigDir('')
             }}
           >

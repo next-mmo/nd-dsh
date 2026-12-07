@@ -180,26 +180,31 @@ test('extension view popups can toggle full screen', async () => {
   const frame = await openStudio(launched.page)
   const dialog = launched.page.getByRole('dialog', { name: 'API Studio' })
   const view = dialog.locator('iframe[title="API Studio"]')
-  const before = await dialog.boundingBox()
-  const viewBefore = await view.boundingBox()
-  expect(before).not.toBeNull()
-  expect(viewBefore).not.toBeNull()
+  // Extension views open full screen by default; collapse to windowed first,
+  // then expand back to full screen and verify geometry tracks both transitions.
+  const exitFullScreen = dialog.getByRole('button', { name: 'Exit full screen', exact: true })
+  const enterFullScreen = dialog.getByRole('button', { name: 'Full screen', exact: true })
+  await expect(exitFullScreen).toBeVisible()
+  const fullBox = await dialog.boundingBox()
+  const fullViewBox = await view.boundingBox()
+  expect(fullBox).not.toBeNull()
+  expect(fullViewBox).not.toBeNull()
 
-  await dialog.getByRole('button', { name: 'Full screen' }).click()
-  await expect(dialog.getByRole('button', { name: 'Exit full screen' })).toBeVisible()
-  await expect.poll(async () => (await dialog.boundingBox())?.width ?? 0).toBeGreaterThan(before!.width)
-  await expect.poll(async () => (await dialog.boundingBox())?.height ?? 0).toBeGreaterThan(before!.height)
-  await expect.poll(async () => (await view.boundingBox())?.height ?? 0).toBeGreaterThan(viewBefore!.height)
+  await exitFullScreen.click()
+  await expect(enterFullScreen).toBeVisible()
+  await expect.poll(async () => (await dialog.boundingBox())?.width ?? Infinity).toBeLessThan(fullBox!.width)
+  await expect.poll(async () => (await dialog.boundingBox())?.height ?? Infinity).toBeLessThan(fullBox!.height)
+  await expect.poll(async () => (await view.boundingBox())?.height ?? Infinity).toBeLessThan(fullViewBox!.height)
 
-  await dialog.getByRole('button', { name: 'Exit full screen' }).click()
-  await expect(dialog.getByRole('button', { name: 'Full screen' })).toBeVisible()
-  await expect.poll(async () => Math.abs(((await dialog.boundingBox())?.width ?? 0) - before!.width)).toBeLessThanOrEqual(2)
-  await expect.poll(async () => Math.abs(((await dialog.boundingBox())?.height ?? 0) - before!.height)).toBeLessThanOrEqual(2)
+  await enterFullScreen.click()
+  await expect(exitFullScreen).toBeVisible()
+  await expect.poll(async () => Math.abs(((await dialog.boundingBox())?.width ?? 0) - fullBox!.width)).toBeLessThanOrEqual(2)
+  await expect.poll(async () => Math.abs(((await dialog.boundingBox())?.height ?? 0) - fullBox!.height)).toBeLessThanOrEqual(2)
   await launched.page.evaluate(() => new Promise<void>((resolve) => {
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
   }))
   // Resizing a cross-origin iframe can leave Playwright's cached frame offset
-  // stale; refresh it so the next test targets the collapsed dialog.
+  // stale; refresh it so the next test targets the active dialog geometry.
   await frame.locator('body').evaluate(() => document.body.getBoundingClientRect().height)
 })
 

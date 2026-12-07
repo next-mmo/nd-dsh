@@ -51,6 +51,20 @@ pub fn load(path: &Path) -> PersistedStore {
     store
 }
 
+/// Keep provider IDs so a request for a retired route still resolves to a rejection.
+pub fn retire_antigravity(store: &mut PersistedStore) -> bool {
+    let mut changed = store.agy.policy.enabled;
+    store.agy.policy.enabled = false;
+    for provider in &mut store.providers {
+        if provider.kind == catalog::KIND_ANTIGRAVITY {
+            changed |= provider.is_active || !provider.accounts.is_empty();
+            provider.is_active = false;
+            provider.accounts.clear();
+        }
+    }
+    changed
+}
+
 pub fn save(path: &Path, store: &PersistedStore) -> anyhow::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -177,6 +191,12 @@ pub fn sanitize_combo(
             return Err(format!(
                 "combo entry references an unknown provider: {provider_id}"
             ));
+        }
+        if providers
+            .iter()
+            .any(|p| p.id == provider_id && p.kind == catalog::KIND_ANTIGRAVITY)
+        {
+            return Err(catalog::ANTIGRAVITY_RETIRED.to_owned());
         }
         let model = entry.model.trim();
         if model.is_empty() || model.chars().count() > 200 {

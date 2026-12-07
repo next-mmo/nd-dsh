@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { GitFileChange, GitStatusSnapshot, WorkspaceState } from '../../../shared/contracts'
-import { ArrowLeftIcon, FileIcon, PlusIcon, ReloadIcon, TrashIcon } from './Icons'
+import { ArrowLeftIcon, EyeIcon, FileIcon, GitIcon, PlusIcon, ReloadIcon, TrashIcon } from './Icons'
+import { GitShipDialog } from './GitShipDialog'
 import { ScmStatusChip, type ScmStatusKind } from './scm-status-chip'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -9,11 +10,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Textarea } from './ui/textarea'
 import { cn } from '../lib/utils'
 
-interface SourceControlPanelProps {
+export interface SourceControlPanelProps {
   workspace: WorkspaceState | null
   onOpenFile(path: string): void
   onOpenDiff(relativePath: string, staged: boolean): void
   onError(message: string): void
+  /** Optional Upgrade 2 Review Cockpit trigger ("Review all"). */
+  onReviewAll?: (() => void) | undefined
+  /** Optional canonical ND Browser opener forwarded to GitShipDialog for PR/compare URLs. */
+  onOpenUrl?: ((url: string) => void) | undefined
 }
 
 type ChangeGroupKind = 'staged' | 'unstaged' | 'untracked' | 'conflicts'
@@ -33,13 +38,21 @@ const iconButtonClasses = cn(
 )
 
 /** ND Source Control panel — git CLI plumbing derived from microsoft/vscode extensions/git (MIT). */
-export function SourceControlPanel({ workspace, onOpenFile, onOpenDiff, onError }: SourceControlPanelProps) {
+export function SourceControlPanel({
+  workspace,
+  onOpenFile,
+  onOpenDiff,
+  onError,
+  onReviewAll,
+  onOpenUrl,
+}: SourceControlPanelProps) {
   const [state, setState] = useState<GitStatusSnapshot | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [branchFormOpen, setBranchFormOpen] = useState(false)
   const [newBranch, setNewBranch] = useState('')
   const [armedDiscards, setArmedDiscards] = useState<string[]>([])
+  const [shipDialogOpen, setShipDialogOpen] = useState(false)
   const busyRef = useRef(false)
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -200,14 +213,39 @@ export function SourceControlPanel({ workspace, onOpenFile, onOpenDiff, onError 
           onKeyDown={onComposerKeyDown}
           className="min-h-[54px] resize-none rounded-md border-border-strong bg-composer px-2 py-[7px] text-[11px] leading-[1.45]"
         />
-        <Button
-          variant="ghost"
-          className="h-6 rounded-md border border-primary/30 bg-primary/10 text-[10px] font-semibold text-primary hover:bg-primary/[0.16] hover:text-primary disabled:opacity-45"
-          disabled={!state.staged.length || !message.trim() || busy}
-          onClick={() => void commit()}
-        >
-          {state.staged.length > 0 ? `Commit (${state.staged.length})` : 'Commit'}
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Button
+            variant="ghost"
+            className="h-6 min-w-0 flex-1 rounded-md border border-primary/30 bg-primary/10 text-[10px] font-semibold text-primary hover:bg-primary/[0.16] hover:text-primary disabled:opacity-45"
+            disabled={!state.staged.length || !message.trim() || busy}
+            onClick={() => void commit()}
+          >
+            {state.staged.length > 0 ? `Commit (${state.staged.length})` : 'Commit'}
+          </Button>
+          <Button
+            variant="secondary"
+            data-testid="source-control-ship-btn"
+            className="h-6 shrink-0 gap-1 rounded-md px-2 text-[10px] font-semibold"
+            disabled={busy || state.conflicts.length > 0}
+            title="Smart commit, secret-scanned push, and open pull request"
+            onClick={() => setShipDialogOpen(true)}
+          >
+            <GitIcon className="size-3" />
+            Ship / PR
+          </Button>
+        </div>
+        {onReviewAll ? (
+          <Button
+            variant="ghost"
+            data-testid="source-control-review-all-btn"
+            className="h-6 w-full justify-center gap-1.5 rounded-md border border-border-soft bg-surface-1/60 text-[10px] font-medium text-soft hover:bg-accent hover:text-foreground disabled:opacity-45"
+            disabled={state.staged.length + state.unstaged.length + state.untracked.length + state.conflicts.length === 0 || busy}
+            onClick={onReviewAll}
+          >
+            <EyeIcon className="size-3" />
+            {`Review all (${state.staged.length + state.unstaged.length + state.untracked.length + state.conflicts.length})`}
+          </Button>
+        ) : null}
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto pb-2.5">
@@ -237,6 +275,14 @@ export function SourceControlPanel({ workspace, onOpenFile, onOpenDiff, onError 
       </div>
 
       <UpstreamCredit />
+
+      <GitShipDialog
+        open={shipDialogOpen}
+        onOpenChange={setShipDialogOpen}
+        snapshot={state}
+        onSnapshotChange={setState}
+        {...(onOpenUrl ? { onOpenUrl } : {})}
+      />
     </div>
   )
 }

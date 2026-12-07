@@ -271,7 +271,7 @@ export function TokenSaverSettings({ onError }: TokenSaverSettingsProps) {
           <SettingsRow>
             <div className={rowStack}>
               <strong className={rowTitle}>Account status</strong>
-              <span className={rowDesc}>This release intentionally exposes only Codex and Antigravity account sign-in.</span>
+              <span className={rowDesc}>Manage the native Codex sign-in used by ND.</span>
             </div>
             <SettingsButton
               disabled={busy !== null}

@@ -5,6 +5,10 @@ import type { LauncherHandoffTarget } from '../shared/quick-launcher.js'
 
 const LAUNCHER_POPUP_WIDTH = 900
 const LAUNCHER_POPUP_HEIGHT = 720
+// Windows can emit a transient blur right as a frameless always-on-top window
+// reveals and claims focus; ignore blurs inside this settle window so the popup
+// does not immediately hide itself (which freezes Chromium rAF and drops clicks).
+const BLUR_HIDE_GRACE_MS = 350
 
 export interface LauncherPopupController {
   /** Raycast-style: hidden → show, visible → hide. */
@@ -30,6 +34,7 @@ export function createLauncherPopup(options: {
   const { preloadPath, getMainWindow } = options
   let popup: BrowserWindow | null = null
   let pendingShow = false
+  let lastShownAt = 0
   let owner: BrowserWindow | undefined
 
   const dispose = (): void => {
@@ -94,6 +99,7 @@ export function createLauncherPopup(options: {
     // Focus leaving the popup (click into another app) dismisses it, like
     // Raycast. Hide instead of destroy so the next toggle reuses the surface.
     popup.on('blur', () => {
+      if (Date.now() - lastShownAt < BLUR_HIDE_GRACE_MS) return
       if (popup === target && !target.isDestroyed() && target.isVisible()) hidePopupWindow(target)
     })
     return popup
@@ -123,8 +129,10 @@ export function createLauncherPopup(options: {
     // opacity zero) as soon as the previous reveal hides. The window can
     // therefore appear already at its entrance keyframe: this event only
     // starts the animation, so no stale full-size frame is ever painted.
+    lastShownAt = Date.now()
     target.webContents.send(IPC.windowLauncherPopupShowEvent)
     target.show()
+    if (typeof target.moveTop === 'function') target.moveTop()
     target.focus()
   }
 

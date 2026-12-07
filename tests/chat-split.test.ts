@@ -3,12 +3,15 @@ import {
   addSplitPane,
   MAX_SPLIT_PANES,
   persistSplitPanes,
+  pruneThreadCacheKeys,
   readStoredSplitPanes,
   removeSplitPane,
+  shouldRetainSessionThread,
   sortSplitCandidates,
   splitGridClass,
   splitPaneSpanClass,
   swapSplitPanes,
+  visibleSplitSessionIds,
   type SplitChatCandidate,
 } from '../src/renderer/src/lib/chat-split.js'
 
@@ -76,5 +79,26 @@ describe('multi-chat split view model', () => {
     expect(splitPaneSpanClass(3, 0)).toBe('row-span-2')
     expect(splitPaneSpanClass(3, 1)).toBe('')
     expect(splitPaneSpanClass(4, 0)).toBe('')
+  })
+
+  it('tracks all visible split pane session ids and preserves non-focused panes in the thread cache', () => {
+    const panes = [{ sessionId: 'pane-a' }, { sessionId: 'pane-b' }, { sessionId: 'pane-c' }]
+    expect(visibleSplitSessionIds('pane-a', false, panes)).toEqual(['pane-a'])
+    expect(visibleSplitSessionIds('pane-a', true, panes)).toEqual(['pane-a', 'pane-b', 'pane-c'])
+    expect(visibleSplitSessionIds(null, true, panes)).toEqual(['pane-a', 'pane-b', 'pane-c'])
+
+    const visible = new Set(visibleSplitSessionIds('pane-a', true, panes))
+    expect(shouldRetainSessionThread('pane-b', visible, 'pane-a', null)).toBe(true)
+    expect(shouldRetainSessionThread('pane-c', visible, 'pane-a', null)).toBe(true)
+    expect(shouldRetainSessionThread('hidden-z', visible, 'pane-a', null)).toBe(false)
+    expect(shouldRetainSessionThread('draft-new', new Set(), null, 'codex')).toBe(true)
+
+    const keys = ['pane-a', 'pane-b', 'pane-c', ...Array.from({ length: 12 }, (_, i) => `old-${i}`)]
+    const keep = pruneThreadCacheKeys(keys, [...visible])
+    expect(keep).not.toBeNull()
+    expect(keep?.has('pane-a')).toBe(true)
+    expect(keep?.has('pane-b')).toBe(true)
+    expect(keep?.has('pane-c')).toBe(true)
+    expect(keep?.has('old-0')).toBe(false)
   })
 })

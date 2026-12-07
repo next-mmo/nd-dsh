@@ -77,6 +77,31 @@ const STRUCTURED_TRANSCRIPT_ENGINE_IDS = new Set([
   HERMES_CLI_ENGINE_ID,
 ])
 
+const NON_WRITABLE_PERMISSION_MODES = new Set(['read-only', 'plan'])
+const DEFAULT_TURN_CHECKPOINT_TIMEOUT_MS = 3_000
+
+export interface TurnCheckpointContext {
+  sessionId: string
+  engineId: string
+  cwd: string
+  label: string
+  permissionMode: string | undefined
+}
+
+export type TurnCheckpointHook = (context: TurnCheckpointContext) => Promise<void> | void
+
+export function isWritableTurnPermissionMode(permissionMode: string | undefined): boolean {
+  if (!permissionMode) return true
+  return !NON_WRITABLE_PERMISSION_MODES.has(permissionMode.trim().toLowerCase())
+}
+
+export function buildTurnCheckpointLabel(prompt: string): string {
+  const compact = prompt.replace(/\s+/g, ' ').trim()
+  if (!compact) return 'Before turn'
+  const truncated = compact.length > 72 ? `${compact.slice(0, 71)}…` : compact
+  return `Before: ${truncated}`
+}
+
 export interface ChatGptWebRuntime {
   browser: BrowserController
   storePath?: string
@@ -150,6 +175,9 @@ export class EngineSessionRouter {
   private browserAccess: { issueSessionAccess(sessionId: string): string; revokeSessionAccess(sessionId: string): void } | undefined
   private vaultAccess: { hint(): Promise<string | undefined> } | undefined
   private worktreeGuard: ((cwd: string) => boolean) | undefined
+  private sessionWorktreeResolver: ((sessionId: string) => string | undefined) | undefined
+  private turnCheckpointHook: TurnCheckpointHook | undefined
+  private turnCheckpointTimeoutMs = DEFAULT_TURN_CHECKPOINT_TIMEOUT_MS
 
   setSkillService(service: import('../skills/nd-skill-service.js').NdSkillService): void {
     this.skills = service
@@ -161,6 +189,18 @@ export class EngineSessionRouter {
 
   setVaultAccessProvider(provider: { hint(): Promise<string | undefined> } | undefined): void {
     this.vaultAccess = provider
+  }
+
+  /**
+   * Optional best-effort hook invoked before a writable workspace turn begins
+   * (for example, capturing a hidden Git checkpoint via GitService). Non-Git
+   * folders, missing hooks, or slow/failing hooks never block or fail a turn.
+   */
+  setTurnCheckpointHook(hook: TurnCheckpointHook | undefined, options?: { timeoutMs?: number }): void {
+    this.turnCheckpointHook = hook
+    this.turnCheckpointTimeoutMs = options?.timeoutMs !== undefined && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_TURN_CHECKPOINT_TIMEOUT_MS
   }
   /** Logical engine ids for harness-backed sessions such as delegated Codex. */
   private readonly logicalEngineBySession = new Map<string, string>()
@@ -315,6 +355,20 @@ export class EngineSessionRouter {
     this.worktreeGuard = guard
   }
 
+  /**
+   * Resolve an interactive chat session's isolated Git worktree root (if the
+   * user enabled Worktree mode for that thread). Checked against `worktreeGuard`
+   * before routing so only ND-owned worktrees can re-root an interactive turn.
+   */
+  setSessionWorktreeResolver(resolver: ((sessionId: string) => string | undefined) | undefined): void {
+    this.sessionWorktreeResolver = resolver
+  }
+
+  /** Clear a session's cached workspace root binding (e.g. after removing its worktree). */
+  clearSessionWorkspaceBinding(sessionId: string): void {
+    this.workspaceRootBySession.delete(sessionId)
+  }
+
   /** Every direct engine emits through the same ND organization/renderer fan-out. */
   setEmitter(emit: (frame: DshEventFrame) => void): void {
     const routed = (frame: DshEventFrame): void => {
@@ -352,12 +406,15 @@ export class EngineSessionRouter {
       }
       // Steering is a session mutation: keep the same workspace boundary the
       // ordinary run path enforces instead of trusting the renderer's id.
-      const boundSessionRoot = this.workspaceRootBySession.get(sessionId)
+      const resolvedSteerWorktree = this.sessionWorktreeResolver?.(sessionId)
+      const boundSessionRoot = (resolvedSteerWorktree && this.sessionRootAllowed(resolvedSteerWorktree))
+        ? resolvedSteerWorktree
+        : this.workspaceRootBySession.get(sessionId)
       if (boundSessionRoot && !this.sessionRootAllowed(boundSessionRoot)) {
         throw new Error('Steering target belongs to a different project workspace')
       }
       const shielded = this.shieldPrompt(prompt, options.promptShieldOverride)
-      const workspaceRoot = this.workspaceRootBySession.get(sessionId) ?? this.workspace.state().root
+      const workspaceRoot = boundSessionRoot ?? this.workspace.state().root
       const staged = await stageAttachments(options.files ?? [], [], workspaceRoot)
       const steered = staged.suffix ? `${shielded}\n\n${staged.suffix}` : shielded
       try {
@@ -378,15 +435,23 @@ export class EngineSessionRouter {
     const engineSessionCwd = workspaceDirect && requestedSessionId
       ? directTarget?.listSessions().find((item) => item.sessionId === requestedSessionId)?.cwd
       : undefined
+    const rawSessionWorktreeCwd = requestedSessionId ? this.sessionWorktreeResolver?.(requestedSessionId) : undefined
+    const sessionWorktreeCwd = rawSessionWorktreeCwd && this.sessionRootAllowed(rawSessionWorktreeCwd)
+      ? rawSessionWorktreeCwd
+      : undefined
+    if (requestedSessionId && sessionWorktreeCwd) {
+      this.workspaceRootBySession.set(requestedSessionId, sessionWorktreeCwd)
+    }
     const boundSessionCwd = requestedSessionId ? this.workspaceRootBySession.get(requestedSessionId) : undefined
     const requestedRunCwd = options?.workspaceCwd?.trim()
+    const allowedRunCwd = requestedRunCwd && this.sessionRootAllowed(requestedRunCwd) ? requestedRunCwd : undefined
     if (boundSessionCwd && requestedRunCwd && !sameWorkspaceRoot(boundSessionCwd, requestedRunCwd)) {
       throw new Error('Run requested a different workspace than the ND-bound session; create a new session instead of re-rooting this one')
     }
-    if (boundSessionCwd && engineSessionCwd && !sameWorkspaceRoot(boundSessionCwd, engineSessionCwd)) {
+    if (!sessionWorktreeCwd && boundSessionCwd && engineSessionCwd && !sameWorkspaceRoot(boundSessionCwd, engineSessionCwd)) {
       throw new Error('Direct engine changed the ND-bound task workspace; create a new session instead of re-rooting this one')
     }
-    const sessionCwd = boundSessionCwd ?? engineSessionCwd
+    const sessionCwd = sessionWorktreeCwd ?? boundSessionCwd ?? engineSessionCwd
     if (workspaceDirect && requestedSessionId) {
       if (!sessionCwd || !this.sessionRootAllowed(sessionCwd)) throw new Error('Session belongs to a different project workspace')
     }
@@ -428,7 +493,7 @@ export class EngineSessionRouter {
     // own scoped tokens, which must reach the engine untouched.
     routedPrompt = this.shieldPrompt(routedPrompt, options?.promptShieldOverride)
     if (!options?.sessionId && this.browserAccess && requested !== ND_NATIVE_ENGINE_ID && !this.isWebEngine(requested)) {
-      const defaultCwd = workspaceDirect ? this.workspace.state().root : undefined
+      const defaultCwd = workspaceDirect ? (allowedRunCwd ?? this.workspace.state().root) : undefined
       const created = await this.createSession(requested, defaultCwd)
       options = { ...options, sessionId: created.sessionId }
     }
@@ -495,7 +560,18 @@ export class EngineSessionRouter {
       }
       this.workspace.assertUsable()
       const workspace = this.workspace.state()
-      const cwd = sessionCwd ?? workspace.root
+      const cwd = sessionCwd ?? allowedRunCwd ?? workspace.root
+      if (this.turnCheckpointHook && !options?.sessionId && isWritableTurnPermissionMode(options?.permissionMode)) {
+        try {
+          const created = await this.createSession(requested, cwd)
+          options = { ...options, sessionId: created.sessionId }
+        } catch {
+          // Best-effort only: let direct.run create the session if pre-creation fails.
+        }
+      }
+      if (this.turnCheckpointHook) {
+        await this.capturePreTurnCheckpoint(options?.sessionId, requested, cwd, prompt, options?.permissionMode)
+      }
       const staged = await stageAttachments(files, stagedImages, cwd, { manifestImages: !localImageEngine })
       const promptWithAttachments = staged.suffix ? `${optimizedPrompt}\n\n${staged.suffix}` : optimizedPrompt
       try {
@@ -537,7 +613,7 @@ export class EngineSessionRouter {
       const engine = this.requireChatGptWeb()
       const workspaceRoot = this.workspace.state().root
       if (options?.sessionId) {
-        const session = engine.listSessions().find((candidate) => candidate.sessionId === options.sessionId)
+        const session = engine.listSessions().find((candidate) => candidate.sessionId === options?.sessionId)
         if (session?.cwd && !sameWorkspaceRoot(session.cwd, workspaceRoot)) {
           throw new Error('This ChatGPT Web chat belongs to a different project workspace. Reopen that project before continuing the chat.')
         }
@@ -578,7 +654,7 @@ export class EngineSessionRouter {
       const engine = this.requireGeminiWeb()
       const workspaceRoot = this.workspace.state().root
       if (options?.sessionId) {
-        const session = engine.listSessions().find((candidate) => candidate.sessionId === options.sessionId)
+        const session = engine.listSessions().find((candidate) => candidate.sessionId === options?.sessionId)
         if (session?.cwd && !sameWorkspaceRoot(session.cwd, workspaceRoot)) {
           throw new Error('This Gemini Web chat belongs to a different project workspace. Reopen that project before continuing the chat.')
         }
@@ -618,7 +694,7 @@ export class EngineSessionRouter {
       const engine = this.requireDeepSeekWeb()
       const workspaceRoot = this.workspace.state().root
       if (options?.sessionId) {
-        const session = engine.listSessions().find((candidate) => candidate.sessionId === options.sessionId)
+        const session = engine.listSessions().find((candidate) => candidate.sessionId === options?.sessionId)
         if (session?.cwd && !sameWorkspaceRoot(session.cwd, workspaceRoot)) {
           throw new Error('This DeepSeek Web chat belongs to a different project workspace. Reopen that project before continuing the chat.')
         }
@@ -654,7 +730,7 @@ export class EngineSessionRouter {
       const engine = this.requireGrokWeb()
       const workspaceRoot = this.workspace.state().root
       if (options?.sessionId) {
-        const session = engine.listSessions().find((candidate) => candidate.sessionId === options.sessionId)
+        const session = engine.listSessions().find((candidate) => candidate.sessionId === options?.sessionId)
         if (session?.cwd && !sameWorkspaceRoot(session.cwd, workspaceRoot)) {
           throw new Error('This Grok Web chat belongs to a different project workspace. Reopen that project before continuing the chat.')
         }
@@ -682,7 +758,7 @@ export class EngineSessionRouter {
       }
       const workspaceRoot = this.workspace.state().root
       if (options?.sessionId) {
-        const session = genericWeb.listSessions().find((candidate) => candidate.sessionId === options.sessionId)
+        const session = genericWeb.listSessions().find((candidate) => candidate.sessionId === options?.sessionId)
         if (session?.cwd && !sameWorkspaceRoot(session.cwd, workspaceRoot)) {
           throw new Error(`This ${engineName} chat belongs to a different project workspace. Reopen that project before continuing the chat.`)
         }
@@ -702,6 +778,18 @@ export class EngineSessionRouter {
       throw new Error('ND Harness and its Web chats share the visible browser. Finish the active web chat turn before starting ND Harness.')
     }
     const harnessCwd = sessionCwd ?? requestedRunCwd
+    const checkpointCwd = harnessCwd ?? this.workspace.state().root
+    if (this.turnCheckpointHook && !options?.sessionId && isWritableTurnPermissionMode(options?.permissionMode)) {
+      try {
+        const created = await this.createSession(requested, harnessCwd)
+        options = { ...options, sessionId: created.sessionId }
+      } catch {
+        // Best-effort only: let harness.run create the session if pre-creation fails.
+      }
+    }
+    if (this.turnCheckpointHook) {
+      await this.capturePreTurnCheckpoint(options?.sessionId, requested, checkpointCwd, prompt, options?.permissionMode)
+    }
     const staged = await stageAttachments(options?.files ?? [], [], harnessCwd)
     const harnessPrompt = staged.suffix ? `${optimizedPrompt}\n\n${staged.suffix}` : optimizedPrompt
     try {
@@ -1277,7 +1365,7 @@ export class EngineSessionRouter {
     return this.worktreeGuard?.(cwd) === true
   }
 
-  private engineForSession(sessionId: string): string {
+  engineForSession(sessionId: string): string {
     const logical = this.logicalEngineBySession.get(sessionId)
     if (logical) return logical
     for (const [engineId, direct] of this.directEngines) {
@@ -1343,6 +1431,39 @@ export class EngineSessionRouter {
       throw new Error('DeepSeek Web is unavailable because ND did not initialize its visible-browser runtime.')
     }
     return this.deepSeekWeb
+  }
+
+  private async capturePreTurnCheckpoint(
+    sessionId: string | undefined,
+    engineId: string,
+    cwd: string | undefined,
+    prompt: string,
+    permissionMode: string | undefined,
+  ): Promise<void> {
+    const hook = this.turnCheckpointHook
+    if (!hook || !sessionId || !cwd || !isWritableTurnPermissionMode(permissionMode)) return
+    const context: TurnCheckpointContext = {
+      sessionId,
+      engineId,
+      cwd,
+      label: buildTurnCheckpointLabel(prompt),
+      permissionMode,
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const work = Promise.resolve().then(() => hook(context))
+      // Attach a rejection handler immediately so a late failure after timeout
+      // can never surface as an unhandledRejection.
+      work.catch(() => undefined)
+      const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(() => { resolve() }, this.turnCheckpointTimeoutMs)
+      })
+      await Promise.race([work, timeout])
+    } catch {
+      // Best-effort only: non-Git folders or transient Git failures must never block a turn.
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
   }
 
   private shieldPrompt(text: string, override?: 'mask' | 'allow'): string {

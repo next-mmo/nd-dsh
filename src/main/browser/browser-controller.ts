@@ -246,7 +246,7 @@ export class BrowserController {
   reloadPagesForSafeMode(): void {
     for (const tab of this.tabs.values()) {
       const contents = tab.view.webContents
-      if (contents.isDestroyed()) continue
+      if (!contents || contents.isDestroyed()) continue
       if (!/^https?:/i.test(tab.state.url)) continue
       contents.reload()
     }
@@ -260,7 +260,12 @@ export class BrowserController {
   }
 
   async refreshAdBlockPages(): Promise<void> {
-    await Promise.all([...this.tabs.values()].map(tab => refreshAdBlockPage(tab.view.webContents)))
+    await Promise.all(
+      [...this.tabs.values()]
+        .map((tab) => tab.view.webContents)
+        .filter((contents): contents is WebContents => Boolean(contents && !contents.isDestroyed()))
+        .map((contents) => refreshAdBlockPage(contents)),
+    )
   }
 
   /** Fully-qualified identity of the active Chrome-style profile. */
@@ -425,7 +430,7 @@ export class BrowserController {
     // Electron's chrome.tabs.query({ active: true }) matches the focused WebContents.
     // The runtime preload corrects the popup's own view; extension service workers
     // still see Electron's semantics, so the page tab holds focus while the popup initializes.
-    if (this.visible && !hostContents.isDestroyed()) hostContents.focus()
+    if (this.visible && hostContents && !hostContents.isDestroyed()) hostContents.focus()
     try {
       await view.webContents.loadURL(popupUrl.toString())
       if (this.extensionPopup?.view === view && this.visible) {
@@ -458,8 +463,9 @@ export class BrowserController {
     return {
       hostTabId: popup.hostWebContentsId,
       tabIds: [...this.tabs.values()]
-        .filter((tab) => !tab.view.webContents.isDestroyed())
-        .map((tab) => tab.view.webContents.id),
+        .map((tab) => tab.view.webContents)
+        .filter((contents): contents is WebContents => Boolean(contents && !contents.isDestroyed()))
+        .map((contents) => contents.id),
       windowId: this.window.id,
     }
   }
@@ -568,14 +574,16 @@ export class BrowserController {
   async closeTab(tabId: string): Promise<boolean> {
     const tab = this.tabs.get(tabId)
     if (!tab) return false
-    if (this.extensionPopup?.hostWebContentsId === tab.view.webContents.id) this.closeExtensionPopup()
+    const tabContents = tab.view.webContents
+    if (tabContents && this.extensionPopup?.hostWebContentsId === tabContents.id) this.closeExtensionPopup()
     const wasActive = tabId === this.activeTabIdValue
     await Promise.allSettled([tab.inspector.stop(), tab.annotator.cancel()])
     try {
       if (!this.window.isDestroyed()) this.window.contentView.removeChildView(tab.view)
     } catch {
     }
-    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
+    const closingContents = tab.view.webContents
+    if (closingContents && !closingContents.isDestroyed()) closingContents.close()
     this.tabs.delete(tabId)
     this.backgroundAttached.delete(tabId)
     this.routerHeadless.delete(tabId)
@@ -658,14 +666,15 @@ export class BrowserController {
   async freezeFrame(): Promise<string | null> {
     const generation = ++this.visibilityGeneration
     const tab = this.activeTab()
+    const contents = tab.view.webContents
     const showing = this.visible
       && tab.state.url !== DEFAULT_BROWSER_URL
       && !this.routerHeadless.has(tab.id)
-      && !tab.view.webContents.isDestroyed()
+      && Boolean(contents && !contents.isDestroyed())
     let frame: string | null = null
-    if (showing) {
+    if (showing && contents) {
       try {
-        const image = await tab.view.webContents.capturePage()
+        const image = await contents.capturePage()
         if (!image.isEmpty()) frame = `data:image/jpeg;base64,${image.toJPEG(85).toString('base64')}`
       } catch {
         frame = null
@@ -703,6 +712,8 @@ export class BrowserController {
     const tab = this.requireTab(tabId)
     const url = normalizeBrowserUrl(input)
     this.assertNotSelfHosted(url)
+    tab.state.url = url
+    this.emitState()
     try {
       await tab.view.webContents.loadURL(url)
     } catch (error) {
@@ -823,8 +834,9 @@ export class BrowserController {
   /** Current URL of a tab, or `undefined` once the tab has been closed. */
   tabUrl(tabId = this.activeTabIdValue): string | undefined {
     const tab = this.tabs.get(tabId)
-    if (!tab || tab.view.webContents.isDestroyed()) return undefined
-    return tab.view.webContents.getURL() || tab.state.url
+    const contents = tab?.view.webContents
+    if (!tab || !contents || contents.isDestroyed()) return undefined
+    return contents.getURL() || tab.state.url
   }
 
   /**
@@ -1027,8 +1039,8 @@ export class BrowserController {
 
   async discoverSiteTools(tabId = this.activeTabIdValue): Promise<BrowserSiteToolDescriptor[]> {
     const tab = this.tabs.get(tabId) ?? this.tabs.get(this.activeTabIdValue)
-    if (!tab || tab.view.webContents.isDestroyed()) return []
-    const contents = tab.view.webContents
+    const contents = tab?.view.webContents
+    if (!tab || !contents || contents.isDestroyed()) return []
     try {
       const result = await contents.executeJavaScript(`(async () => {
         const context = document.modelContext;
@@ -1220,7 +1232,17 @@ export class BrowserController {
         try { this.window.contentView.removeChildView(tab.view) } catch {
         }
       }
-      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
+      // Electron may clear a WebContentsView's webContents while the parent
+      // window is already tearing down, even though this controller still
+      // holds the view.
+      const contents = tab.view.webContents
+      if (contents && !contents.isDestroyed()) {
+        try {
+          contents.close()
+        } catch {
+          // Ignore teardown races so remaining tabs and maps still clean up.
+        }
+      }
     }
     this.tabs.clear()
     this.sessionsByProfile.clear()
@@ -1492,7 +1514,7 @@ export class BrowserController {
   private urlForWebContents(webContentsId?: number): string | undefined {
     if (webContentsId === undefined) return undefined
     for (const tab of this.tabs.values()) {
-      if (tab.view.webContents.id === webContentsId) return tab.state.url
+      if (tab.view.webContents?.id === webContentsId) return tab.state.url
     }
     return undefined
   }
@@ -1526,7 +1548,7 @@ export class BrowserController {
 
   private tabIdForWebContents(webContentsId: number): string | undefined {
     for (const tab of this.tabs.values()) {
-      if (tab.view.webContents.id === webContentsId) return tab.id
+      if (tab.view.webContents?.id === webContentsId) return tab.id
     }
     return undefined
   }

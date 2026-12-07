@@ -41,6 +41,7 @@ export interface ExtensionKeepAliveView {
 interface ExtensionKeepAliveState {
   views: ExtensionKeepAliveView[]
   dockedKey: string | null
+  dockNonce: number
 }
 
 interface PersistedKeepAliveEntry {
@@ -60,12 +61,22 @@ let runtimePolicy = normalizeExtensionRuntimePolicy(undefined)
 const backgroundedAt = new Map<string, number>()
 const persistedViews = new Map<string, PersistedKeepAliveEntry>()
 const restoringKeys = new Set<string>()
-let keepAliveState: ExtensionKeepAliveState = { views: [], dockedKey: null }
+let keepAliveState: ExtensionKeepAliveState = { views: [], dockedKey: null, dockNonce: 0 }
 const keepAliveListeners = new Set<() => void>()
 // Dialog placeholder elements per docked view (not render state: the host
 // moves the live iframe container into the slot when it docks).
 const keepAliveSlots = new Map<string, HTMLElement>()
 const keepAliveParking = new Map<string, HTMLElement>()
+const keepAliveContainers = new Map<string, HTMLElement>()
+
+function moveNodePreservingIframe(destination: HTMLElement, node: Element): void {
+  if (node.parentElement === destination) return
+  if (node.isConnected && typeof destination.moveBefore === 'function') {
+    destination.moveBefore(node, null)
+  } else {
+    destination.appendChild(node)
+  }
+}
 
 function getKeepAliveStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null {
   try {
@@ -212,14 +223,23 @@ export function lookupKeepAliveView(key: string): NdViewData | undefined {
  * Marks which view's dialog is open. The dialog mounts/unmounts its slot
  * element through this; a view without a slot is backgrounded but stays alive.
  */
-export function dockKeepAliveView(key: string, slot: HTMLElement | null): void {
-  if (slot) keepAliveSlots.set(key, slot)
-  else {
+export function dockKeepAliveView(key: string, slot: HTMLElement | null, expectedSlot?: HTMLElement | null): void {
+  const prevSlot = keepAliveSlots.get(key)
+  if (slot) {
+    keepAliveSlots.set(key, slot)
+    // Move immediately when a live portal container already exists so handing
+    // off between two dialogs never leaves the iframe stranded in <div hidden>.
+    const container = keepAliveContainers.get(key)
+    if (container) moveNodePreservingIframe(slot, container)
+  } else {
+    // Ignore stale detaches from a previous dialog slot after another dialog
+    // instance has already claimed the same view key.
+    if (expectedSlot !== undefined && prevSlot !== expectedSlot) return
     // Park before React removes the dialog slot: detaching an iframe first
     // would reload it when reopened. Chromium's atomic move preserves it.
-    const container = keepAliveSlots.get(key)?.firstElementChild
+    const container = keepAliveContainers.get(key) ?? prevSlot?.firstElementChild
     const parking = keepAliveParking.get(key)
-    if (container && parking && container.isConnected) parking.moveBefore(container, null)
+    if (container && parking && container.isConnected) moveNodePreservingIframe(parking, container)
     keepAliveSlots.delete(key)
   }
   if (slot) backgroundedAt.delete(key)
@@ -231,8 +251,13 @@ export function dockKeepAliveView(key: string, slot: HTMLElement | null): void {
     writePersistedKeepAliveViews()
   }
   const dockedKey = slot ? key : (keepAliveState.dockedKey === key ? null : keepAliveState.dockedKey)
-  if (dockedKey !== keepAliveState.dockedKey) {
-    keepAliveState = { ...keepAliveState, dockedKey }
+  const slotChanged = slot !== null && prevSlot !== slot
+  if (dockedKey !== keepAliveState.dockedKey || slotChanged) {
+    keepAliveState = {
+      ...keepAliveState,
+      dockedKey,
+      dockNonce: keepAliveState.dockNonce + 1,
+    }
     emitKeepAliveChange()
   }
   // React StrictMode briefly detaches refs before reattaching the same slot.
@@ -248,10 +273,12 @@ export function closeKeepAliveView(key: string): void {
   const view = keepAliveState.views.find((entry) => entry.key === key)
   if (!view) return
   keepAliveSlots.delete(key)
+  keepAliveContainers.delete(key)
   backgroundedAt.delete(key)
   keepAliveState = {
     views: keepAliveState.views.filter((entry) => entry.key !== key),
     dockedKey: keepAliveState.dockedKey === key ? null : keepAliveState.dockedKey,
+    dockNonce: keepAliveState.dockNonce + 1,
   }
   emitKeepAliveChange()
   const token = view.data.webView?.token
@@ -346,10 +373,11 @@ function reconcilePersistedKeepAliveViews(
 export function resetKeepAliveForReload(): void {
   keepAliveSlots.clear()
   keepAliveParking.clear()
+  keepAliveContainers.clear()
   backgroundedAt.clear()
   persistedViews.clear()
   restoringKeys.clear()
-  keepAliveState = { views: [], dockedKey: null }
+  keepAliveState = { views: [], dockedKey: null, dockNonce: 0 }
   hydratePersistedKeepAliveViews()
   emitKeepAliveChange()
 }
@@ -409,9 +437,10 @@ function getKeepAliveSnapshot(): ExtensionKeepAliveState {
 }
 
 /** Keep one portal target for the lifetime of the frame, including while hidden. */
-function KeepAliveFrame({ view, docked, retained, theme, onError }: {
+function KeepAliveFrame({ view, docked, dockNonce, retained, theme, onError }: {
   view: ExtensionKeepAliveView
   docked: boolean
+  dockNonce: number
   retained: boolean
   theme: NdWebViewTheme
   onError: (message: string) => void
@@ -420,14 +449,22 @@ function KeepAliveFrame({ view, docked, retained, theme, onError }: {
   const [container] = useState(() => document.createElement('div'))
 
   useLayoutEffect(() => {
+    keepAliveContainers.set(view.key, container)
+    return () => {
+      if (keepAliveContainers.get(view.key) === container) {
+        keepAliveContainers.delete(view.key)
+      }
+    }
+  }, [container, view.key])
+
+  useLayoutEffect(() => {
     const destination = docked ? keepAliveSlots.get(view.key) : parkingRef.current
     if (!destination) return
     // Move the same DOM/portal target into the dialog. A sibling overlay is
     // hidden by Radix's modal accessibility boundary on every reopen, and its
     // controls also sit outside the dialog's keyboard focus scope.
-    if (container.isConnected) destination.moveBefore(container, null)
-    else destination.appendChild(container)
-  }, [container, docked, view.key])
+    moveNodePreservingIframe(destination, container)
+  }, [container, docked, dockNonce, view.key])
 
   useLayoutEffect(() => () => { container.remove() }, [container])
 
@@ -453,7 +490,7 @@ export function ExtensionKeepAliveHost({ theme, onError }: {
   theme: NdWebViewTheme
   onError: (message: string) => void
 }): ReactNode {
-  const { views, dockedKey } = useExtensionKeepAlive()
+  const { views, dockedKey, dockNonce } = useExtensionKeepAlive()
   useEffect(() => {
     if (!views.some((view) => backgroundedAt.has(view.key))) return
     const timer = window.setInterval(() => pruneKeepAliveViews(), 15_000)
@@ -480,6 +517,7 @@ export function ExtensionKeepAliveHost({ theme, onError }: {
       key={view.key}
       view={view}
       docked={view.key === dockedKey}
+      dockNonce={dockNonce}
       retained={runtimePolicy.maxBackgroundViews > 0 && extensionRunsInBackground(runtimePolicy, view.data.extensionId)}
       theme={theme}
       onError={onError}

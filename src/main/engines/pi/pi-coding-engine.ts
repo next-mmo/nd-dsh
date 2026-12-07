@@ -88,6 +88,8 @@ interface PiSession {
   transcript: SessionEventEnvelope[]
   turnSettled?: Deferred<TurnOutcome>
   child?: ChildProcess
+  childCwd?: string
+  childTrustSignature?: string
   idleTimer?: NodeJS.Timeout
   /** In-flight attach work for the active child; awaited before any command. */
   attachPromise?: Promise<void>
@@ -393,6 +395,8 @@ export class PiCodingEngine {
       if (session.child) {
         children.push(session.child)
         delete session.child
+        delete session.childCwd
+        delete session.childTrustSignature
       }
       if (!session.running) continue
       session.turnSettled?.resolve({ status: 'failed', failureMessage: 'Pi engine stopped before the turn completed.' })
@@ -418,7 +422,11 @@ export class PiCodingEngine {
     return skills
   }
 
-  private resolveExtensions(cwd?: string): { extensions: string[]; blockedProjectSources: string[] } {
+  private resolveExtensions(cwd?: string): {
+    extensions: string[]
+    blockedProjectSources: string[]
+    blockedSettingsOrPackages: string[]
+  } {
     const extensions: string[] = []
     const seen = new Set<string>()
 
@@ -447,6 +455,11 @@ export class PiCodingEngine {
     const blockedProjectSources = projectSources.length > 0 && !projectTrusted
       ? projectSources.map((source) => source.id)
       : []
+    const blockedSettingsOrPackages = projectSources.length > 0 && !projectTrusted
+      ? projectSources
+        .filter((source) => source.kind === 'package' || source.kind === 'setting')
+        .map((source) => source.id)
+      : []
 
     if (cwd && projectTrusted) {
       addFilesFrom(join(cwd, '.pi', 'extensions'))
@@ -455,7 +468,7 @@ export class PiCodingEngine {
     const userHome = process.env.USERPROFILE ?? process.env.HOME ?? homedir()
     addFilesFrom(join(userHome, '.pi', 'agent', 'extensions'))
 
-    return { extensions, blockedProjectSources }
+    return { extensions, blockedProjectSources, blockedSettingsOrPackages }
   }
 
   /**
@@ -608,19 +621,37 @@ export class PiCodingEngine {
    */
   private ensureChild(session: PiSession): ChildProcess {
     this.cancelIdleTimer(session)
+    const targetCwd = session.cwd ?? process.cwd()
+    const { extensions, blockedProjectSources, blockedSettingsOrPackages } = this.resolveExtensions(session.cwd)
+    const trustSignature = JSON.stringify({ blockedProjectSources, blockedSettingsOrPackages, extensions })
+    const log = this.options.log ?? ((line: string) => console.warn(line))
+
+    if (blockedSettingsOrPackages.length > 0) {
+      this.teardownChild(session, 'Pi project code trust policy blocked untrusted .pi/settings.json sources.')
+      const summary = blockedSettingsOrPackages.join(', ')
+      log(`[pi] refused to start in untrusted workspace ${session.cwd ?? targetCwd} due to .pi/settings.json sources: ${summary}`)
+      throw new Error(
+        `Untrusted Pi project settings in ${session.cwd ?? targetCwd} (${summary}). Trust this project before running Pi.`,
+      )
+    }
+
     const existing = session.child
-    if (existing && existing.exitCode === null && existing.signalCode === null) return existing
+    if (existing && existing.exitCode === null && existing.signalCode === null) {
+      if (session.childCwd === targetCwd && session.childTrustSignature === trustSignature) {
+        return existing
+      }
+      log(`[pi] respawning idle child for session ${session.sessionId} after workspace or trust state changed`)
+      this.teardownChild(session, 'Pi session workspace or trust configuration changed.')
+    }
 
     const bin = piBinPath()
     if (!bin) throw new Error('The Pi coding agent CLI is not installed. Install it with `npm install -g @mariozechner/pi-coding-agent` or set ND_DSH_PI_BINARY.')
 
-    const log = this.options.log ?? ((line: string) => console.warn(line))
     const spawnProcess = this.options.spawnProcess ?? spawn
     const args = ['--mode', 'rpc']
     for (const skillPath of this.resolveSkills(session.cwd)) {
       args.push('--skill', skillPath)
     }
-    const { extensions, blockedProjectSources } = this.resolveExtensions(session.cwd)
     if (blockedProjectSources.length > 0) {
       log(`[pi] blocked untrusted project code sources in ${session.cwd}: ${blockedProjectSources.join(', ')}`)
       args.push('--no-extensions')
@@ -632,21 +663,28 @@ export class PiCodingEngine {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: this.buildEnvironment(session),
-      cwd: session.cwd ?? process.cwd(),
+      cwd: targetCwd,
       // A process group lets POSIX teardown take the whole tree down; Windows
       // uses taskkill /T instead.
       detached: process.platform !== 'win32',
     })
     session.child = child
+    session.childCwd = targetCwd
+    session.childTrustSignature = trustSignature
     session.buffer = ''
     child.stdout?.setEncoding('utf8')
-    child.stdout?.on('data', (chunk: string) => this.consumeStdout(session, chunk))
+    child.stdout?.on('data', (chunk: string) => {
+      if (session.child !== child) return
+      this.consumeStdout(session, chunk)
+    })
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk: string) => log(`[pi] ${chunk.trimEnd()}`))
     child.stdin?.on('error', (error) => log(`[pi] stdin write failed: ${error.message}`))
     child.once('exit', (code, signal) => {
       if (session.child !== child) return // intentional teardown already handled it
       delete session.child
+      delete session.childCwd
+      delete session.childTrustSignature
       for (const [, waiter] of session.commandWaiters) {
         clearTimeout(waiter.timer)
         waiter.reject(new Error(`Pi CLI exited before ${waiter.label} completed (${signal ?? String(code ?? 'unknown')}).`))
@@ -662,6 +700,8 @@ export class PiCodingEngine {
     child.once('error', (error) => {
       if (session.child !== child) return
       delete session.child
+      delete session.childCwd
+      delete session.childTrustSignature
       if (this.stopping) return
       if (session.turnSettled) {
         session.turnSettled.resolve({ status: 'failed', failureMessage: error.message })
@@ -676,6 +716,22 @@ export class PiCodingEngine {
       throw new Error(`Pi session attach failed: ${message}`)
     })
     return child
+  }
+
+  private teardownChild(session: PiSession, reason: string): void {
+    this.cancelIdleTimer(session)
+    const child = session.child
+    delete session.child
+    delete session.childCwd
+    delete session.childTrustSignature
+    for (const [, waiter] of session.commandWaiters) {
+      clearTimeout(waiter.timer)
+      waiter.reject(new Error(reason))
+    }
+    session.commandWaiters.clear()
+    if (child) {
+      void killProcessTree(child).catch(() => undefined)
+    }
   }
 
   private async attachChild(session: PiSession, child: ChildProcess): Promise<void> {
@@ -724,6 +780,10 @@ export class PiCodingEngine {
     if (child.exitCode !== null || child.signalCode !== null) {
       return Promise.reject(new Error('Pi CLI is not running'))
     }
+    const stdin = child.stdin
+    if (!stdin || stdin.destroyed || !stdin.writable) {
+      return Promise.reject(new Error('Pi CLI stdin is unavailable'))
+    }
     session.cmdSeq += 1
     const id = `nd-cmd-${session.cmdSeq}`
     const label = typeof command.type === 'string' ? command.type : 'command'
@@ -731,10 +791,12 @@ export class PiCodingEngine {
       const waiter: CommandWaiter = {
         label,
         resolve: (data) => {
+          clearTimeout(waiter.timer)
           session.commandWaiters.delete(id)
           resolve(data)
         },
         reject: (error) => {
+          clearTimeout(waiter.timer)
           session.commandWaiters.delete(id)
           reject(error)
         },
@@ -744,7 +806,17 @@ export class PiCodingEngine {
         }, COMMAND_TIMEOUT_MS),
       }
       session.commandWaiters.set(id, waiter)
-      child.stdin?.write(`${JSON.stringify({ id, ...command })}\n`)
+      try {
+        stdin.write(`${JSON.stringify({ id, ...command })}\n`, (error) => {
+          if (error && session.commandWaiters.has(id)) {
+            waiter.reject(error)
+          }
+        })
+      } catch (error) {
+        if (session.commandWaiters.has(id)) {
+          waiter.reject(error instanceof Error ? error : new Error(String(error)))
+        }
+      }
     })
   }
 
@@ -898,6 +970,8 @@ export class PiCodingEngine {
     const child = session.child
     if (!child || session.running) return
     delete session.child
+    delete session.childCwd
+    delete session.childTrustSignature
     this.options.log?.(`[pi] evicting idle child process for session ${session.sessionId}`)
     void killProcessTree(child).catch(() => undefined)
   }

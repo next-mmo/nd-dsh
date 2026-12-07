@@ -106,3 +106,54 @@ export function splitPaneSpanClass(paneCount: number, index: number): string {
   if (paneCount === 3 && index === 0) return 'row-span-2'
   return ''
 }
+
+/**
+ * All session ids currently rendered on screen (focused session plus every open
+ * pane when Split View is active), deduped in display order.
+ */
+export function visibleSplitSessionIds(
+  activeSessionId: string | null,
+  splitMode: boolean,
+  splitPanes: readonly SplitPaneItem[],
+): string[] {
+  const seen = new Set<string>()
+  const ids: string[] = []
+  const push = (raw: string | null | undefined): void => {
+    const cleaned = raw?.trim()
+    if (!cleaned || seen.has(cleaned)) return
+    seen.add(cleaned)
+    ids.push(cleaned)
+  }
+  push(activeSessionId)
+  if (splitMode) {
+    for (const pane of splitPanes) push(pane.sessionId)
+  }
+  return ids
+}
+
+/**
+ * Whether live session events/status updates for `sessionId` should fold into
+ * the in-memory `threads` cache instead of evicting it as a background session.
+ */
+export function shouldRetainSessionThread(
+  sessionId: string,
+  visibleSessionIds: ReadonlySet<string>,
+  activeSessionId: string | null,
+  draftEngineId: string | null,
+): boolean {
+  return visibleSessionIds.has(sessionId) || (activeSessionId === null && draftEngineId !== null)
+}
+
+/**
+ * Pick which thread cache keys survive pruning: always keep every visible
+ * session (active + split panes) plus the most recent keys.
+ */
+export function pruneThreadCacheKeys(
+  keys: readonly string[],
+  visibleSessionIds: readonly string[],
+  maxEntries = 12,
+  recentKeep = 10,
+): Set<string> | null {
+  if (keys.length <= maxEntries) return null
+  return new Set([...visibleSessionIds, ...keys.slice(-recentKeep)])
+}

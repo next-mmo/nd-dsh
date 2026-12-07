@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import {
   existsSync,
   lstatSync,
@@ -5,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -254,8 +256,13 @@ export class ProjectCodeTrustStore {
         [...this.trustedByRoot.entries()].sort(([left], [right]) => left.localeCompare(right)),
       ),
     }
-    const tempPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`
-    writeFileSync(tempPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
-    renameSync(tempPath, this.filePath)
+    const tempPath = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`
+    try {
+      writeFileSync(tempPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+      renameSync(tempPath, this.filePath)
+    } catch (error) {
+      try { rmSync(tempPath, { force: true }) } catch { /* best effort */ }
+      throw error
+    }
   }
 }

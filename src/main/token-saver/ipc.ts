@@ -13,7 +13,7 @@ type Handler = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown | Prom
 export function registerTokenSaverIpc(window: BrowserWindow, providers?: ProviderStore): () => void {
   const channels: string[] = []
   const root = join(app.getPath('userData'), 'token-saver')
-  const accounts = new ProviderAccountService(root)
+  const accounts = new ProviderAccountService()
   const external = new RtkManager(root)
   const service = new TokenSaverService(join(root, 'state.json'), { accounts, external })
   const disposeGatewayIpc = registerNdGatewayIpc(window, () => providers ?? new ProviderStore(), service)

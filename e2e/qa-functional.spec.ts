@@ -115,9 +115,31 @@ test('QA: full work loop — company, project, PM plan, worker, reviewer, comple
 test('QA: Explorer Search and Source Control are functional', async () => {
   const { page } = launched
 
-  // Navigate to Agent view to access Explorer
+  // Explorer, Source Control, and QA live in the Coding workspace profile.
+  // Test 1 skips offline, so opt into Coding explicitly here as well.
+  const codingButton = page.getByRole('group', { name: 'Workspace profile' }).getByRole('button', { name: 'CODING', exact: true })
+  if ((await codingButton.getAttribute('aria-pressed')) !== 'true') {
+    await codingButton.click()
+    await expect(codingButton).toHaveAttribute('aria-pressed', 'true')
+  }
+
+  // Navigate to Agent view and open the Files pane to access Explorer.
   await page.getByRole('navigation', { name: 'ND-DSH navigation' }).getByTitle('Agent').click()
   await expect(page).toHaveURL(/#\/agent$/)
+  await page.getByRole('tablist', { name: 'Agent workspace panes' }).getByRole('button', { name: 'Files' }).click()
+
+  // When Test 1 skipped offline, no workspace folder is selected yet; open a
+  // throwaway Git workspace so Search and Source Control exercise a real repo.
+  const openFolder = page.getByRole('button', { name: 'Open folder', exact: true }).first()
+  if (await openFolder.isVisible().catch(() => false)) {
+    const fallbackWorkspace = await createWorkspaceDir()
+    await launched.app.evaluate(({ dialog }, path) => {
+      (dialog as unknown as { showOpenDialog: (options: unknown) => Promise<{ canceled: boolean; filePaths: string[] }> }).showOpenDialog =
+        async () => ({ canceled: false, filePaths: [path] })
+    }, fallbackWorkspace)
+    await openFolder.click()
+    await expect(page.getByText('No project selected. Open a folder to browse its files.')).toHaveCount(0, { timeout: 10_000 })
+  }
 
   // Test Search tab
   const searchTab = page.getByRole('button', { name: 'Search' })

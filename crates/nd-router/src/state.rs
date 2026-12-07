@@ -49,10 +49,6 @@ pub struct RouterState {
     web_bridge: Option<WebBridgeConfig>,
     preferred_port: u16,
     counters: Mutex<Counters>,
-    /// One agy job at a time; the guard holds this slot for the whole CLI run.
-    pub(crate) agy_slot: tokio::sync::Mutex<()>,
-    /// Short-lived one-shot approvals; in-memory only, so a restart fails closed.
-    pub(crate) agy_approvals: Mutex<Vec<crate::agy_policy::Approval>>,
     /// Single-use tickets for `/v1/live` WebSocket upgrades; in-memory only.
     pub(crate) live: crate::live::LiveTicketStore,
     pub(crate) live_active: AtomicUsize,
@@ -89,6 +85,9 @@ impl RouterState {
             .build()?;
         let key = format!("ndr_{}", uuid::Uuid::new_v4().simple());
         let mut initial_store = store::load(&store_path);
+        if store::retire_antigravity(&mut initial_store) {
+            store::save(&store_path, &initial_store)?;
+        }
         if options.seed_defaults && store::ensure_default_tts_provider(&mut initial_store) {
             let _ = store::save(&store_path, &initial_store);
         }
@@ -105,8 +104,6 @@ impl RouterState {
             web_bridge: options.web_bridge,
             preferred_port: options.preferred_port.unwrap_or(3130),
             counters: Mutex::new(Counters::default()),
-            agy_slot: tokio::sync::Mutex::new(()),
-            agy_approvals: Mutex::new(Vec::new()),
             live: crate::live::LiveTicketStore::default(),
             live_active: AtomicUsize::new(0),
             live_safe_notify: Arc::new(tokio::sync::Notify::new()),
@@ -182,17 +179,10 @@ impl RouterState {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
-        let agy_active = store.agy.policy.enabled && !store.agy.locked;
         let providers = store
             .providers
             .iter()
-            .map(|p| {
-                let mut view = ProviderView::of(p);
-                if p.kind == catalog::KIND_ANTIGRAVITY && !agy_active {
-                    view.is_active = false;
-                }
-                view
-            })
+            .map(ProviderView::of)
             .collect::<Vec<_>>();
         json!({
             "providers": providers,
@@ -272,12 +262,7 @@ impl RouterState {
         }
         store::save(&self.store_path, &guard)
             .map_err(|error| RouterError::internal(error.to_string()))?;
-        let agy_active = guard.agy.policy.enabled && !guard.agy.locked;
-        let mut view = ProviderView::of(&record);
-        if record.kind == catalog::KIND_ANTIGRAVITY && !agy_active {
-            view.is_active = false;
-        }
-        Ok(serde_json::to_value(view).unwrap_or(Value::Null))
+        Ok(serde_json::to_value(ProviderView::of(&record)).unwrap_or(Value::Null))
     }
 
     pub fn delete_provider(&self, provider_id: &str) -> Result<Value, RouterError> {
@@ -318,6 +303,9 @@ impl RouterState {
         else {
             return Err(RouterError::not_found("provider_not_found"));
         };
+        if guard.providers[provider_index].kind == catalog::KIND_ANTIGRAVITY {
+            return Err(RouterError::bad_request(catalog::ANTIGRAVITY_RETIRED));
+        }
         let label = input.label.trim();
         if label.is_empty() || label.chars().count() > 80 {
             return Err(RouterError::bad_request(
@@ -599,6 +587,14 @@ impl RouterState {
         }
 
         if let Some(hint) = model_hint.map(str::trim).filter(|value| !value.is_empty()) {
+            let requested_provider = hint.split_once('/').map_or(hint, |(id, _)| id);
+            if guard.providers.iter().any(|provider| {
+                provider.kind == catalog::KIND_ANTIGRAVITY && provider.id == requested_provider
+            }) && combo_hint.is_none()
+                && !guard.combos.iter().any(|combo| combo.name == hint)
+            {
+                return Err(RouterError::bad_request(catalog::ANTIGRAVITY_RETIRED));
+            }
             if let Some((provider_id, model)) = hint.split_once('/') {
                 if guard
                     .providers
@@ -1059,7 +1055,7 @@ impl RouterState {
         combo_hint: Option<&str>,
         path: &str,
         request_id: Option<&str>,
-        agy_approval: Option<&str>,
+        _agy_approval: Option<&str>,
     ) -> Result<Response, RouterError> {
         let model_hint = body
             .get("model")
@@ -1274,38 +1270,6 @@ impl RouterState {
                         secret.as_deref(),
                     )
                     .await
-                } else if lane == catalog::KIND_ANTIGRAVITY {
-                    // Consumer Google account: every job passes the safety
-                    // guard (enabled, lock, concurrency, limits, approval).
-                    let gate = match self.agy_begin_request(agy_approval) {
-                        Ok(gate) => gate,
-                        Err(block) => {
-                            self.agy_record_block(&entry.provider.name, &entry.model, &block);
-                            last = Some((403, block.message.clone()));
-                            continue;
-                        }
-                    };
-                    let result =
-                        crate::cli::run_antigravity(&entry.model, &prompt, entry.account.as_ref())
-                            .await;
-                    let agy_outcome = match &result {
-                        Ok(completion) => crate::types::AgyOutcome {
-                            status: 200,
-                            ok: true,
-                            message: None,
-                            prompt_tokens: completion.prompt_tokens,
-                            completion_tokens: completion.completion_tokens,
-                        },
-                        Err(error) => crate::types::AgyOutcome {
-                            status: error.status.as_u16(),
-                            ok: false,
-                            message: Some(error.message.clone()),
-                            prompt_tokens: 0,
-                            completion_tokens: 0,
-                        },
-                    };
-                    self.agy_finish(gate, &entry.provider.name, &entry.model, &agy_outcome);
-                    result
                 } else {
                     crate::cli::run_generic_cli(lane, &entry.model, &prompt).await
                 };
@@ -1549,6 +1513,9 @@ impl RouterState {
         account: Option<&AccountRecord>,
     ) -> Result<Value, RouterError> {
         let provider_id = &provider.id;
+        if provider.kind == catalog::KIND_ANTIGRAVITY {
+            return Err(RouterError::bad_request(catalog::ANTIGRAVITY_RETIRED));
+        }
         if catalog::is_tts_kind(&provider.kind) {
             let started = Instant::now();
             return match crate::tts::synthesize_edge_tts(
@@ -1584,41 +1551,6 @@ impl RouterState {
             let started = Instant::now();
             let outcome = if provider.kind == catalog::KIND_QODER {
                 crate::cli::run_qoder(model, "Reply with exactly: OK", account, secret).await
-            } else if provider.kind == catalog::KIND_ANTIGRAVITY {
-                let gate = match self.agy_begin_test() {
-                    Ok(gate) => gate,
-                    Err(block) => {
-                        self.agy_record_block(&provider.name, model, &block);
-                        return Ok(json!({
-                            "id": provider_id,
-                            "ok": false,
-                            "statusCode": 403,
-                            "latencyMs": 0,
-                            "model": model,
-                            "error": block.message,
-                        }));
-                    }
-                };
-                let result =
-                    crate::cli::run_antigravity(model, "Reply with exactly: OK", None).await;
-                let agy_outcome = match &result {
-                    Ok(completion) => crate::types::AgyOutcome {
-                        status: 200,
-                        ok: true,
-                        message: None,
-                        prompt_tokens: completion.prompt_tokens,
-                        completion_tokens: completion.completion_tokens,
-                    },
-                    Err(error) => crate::types::AgyOutcome {
-                        status: error.status.as_u16(),
-                        ok: false,
-                        message: Some(error.message.clone()),
-                        prompt_tokens: 0,
-                        completion_tokens: 0,
-                    },
-                };
-                self.agy_finish(gate, &provider.name, model, &agy_outcome);
-                result
             } else {
                 crate::cli::test_cli_binary(&provider.kind)
                     .await

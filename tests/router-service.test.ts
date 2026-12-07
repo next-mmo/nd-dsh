@@ -154,69 +154,8 @@ describe('RouterService', () => {
     expect(seenCombo).toBe('api-route')
   })
 
-  it('attaches a one-shot AGY approval header to the next playground request only', async () => {
-    const seenApprovals: Array<string | undefined> = []
-    server = createServer((request, response) => {
-      seenApprovals.push(request.headers['x-nd-agy-approval'] as string | undefined)
-      response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }))
-    })
-    await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', () => resolve()))
-    const address = server.address()
-    if (!address || typeof address === 'string') throw new Error('test server has no port')
-    const localEndpoint = `http://127.0.0.1:${address.port}`
-    let approvalExpiry = Date.now() + 60_000
-    const localCore = {
-      request: vi.fn(async (method: string) => {
-        if (method === 'router.initialize') {
-          return {
-            endpoint: localEndpoint,
-            key: 'ndr_agy_key',
-            port: address.port,
-            state: routerState([{ name: 'agy-route', hidden: false }]),
-          }
-        }
-        if (method === 'router.createAgyApproval') {
-          return { token: 'agy_ap_test_token', category: 'coding', expiresAtMs: approvalExpiry, pendingApprovals: 1 }
-        }
-        return { ok: true }
-      }),
-    }
-    const localService = new RouterService(localCore as never, providers as never, dir, () => undefined)
-    await localService.initialize()
-
-    const approval = await localService.createAgyApproval('coding')
-    expect(approval.token).toBe('agy_ap_test_token')
-
-    const run = (requestId: string): Promise<void> =>
-      new Promise((resolve) => {
-        localService.playgroundStart(
-          {
-            requestId,
-            route: { kind: 'combo', combo: 'agy-route' },
-            messages: [{ role: 'user', content: 'hello' }],
-            stream: false,
-          },
-          (event) => {
-            if (event.type === 'done' || event.type === 'error') resolve()
-          },
-        )
-      })
-
-    await run('agy-approved-1')
-    expect(seenApprovals[0]).toBe('agy_ap_test_token')
-
-    // The client keeps the token attached until expiry because it cannot know
-    // whether a request reached an antigravity entry; the Rust guard enforces
-    // single use, so a replay is rejected server-side.
-    await run('agy-approved-2')
-    expect(seenApprovals[1]).toBe('agy_ap_test_token')
-
-    // Expired approvals are dropped client-side before they reach the router.
-    approvalExpiry = Date.now() - 1_000
-    await localService.createAgyApproval('coding')
-    await run('agy-approved-3')
-    expect(seenApprovals[2]).toBeUndefined()
+  it('rejects legacy Antigravity approval requests', async () => {
+    await expect(service.createAgyApproval('coding')).rejects.toThrow('ND Chat')
   })
 
   it('rotates the external key through the router', async () => {
@@ -396,5 +335,77 @@ describe('RouterService', () => {
       providerId: 'ai-studio-1',
       providerName: 'Google AI Studio',
     })
+  })
+
+  it('unsubscribes core.ready, cancels web lanes, and aborts active playground requests on dispose', async () => {
+    const readyListeners = new Set<() => void>()
+    const unsubscribeSpy = vi.fn()
+    let requestAborted: (() => void) | undefined
+    const abortedPromise = new Promise<void>((resolve) => { requestAborted = resolve })
+    let requestStarted: (() => void) | undefined
+    const startedPromise = new Promise<void>((resolve) => { requestStarted = resolve })
+
+    server = createServer((request, response) => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.write(': keepalive\n\n')
+      requestStarted?.()
+      request.once('close', () => { requestAborted?.() })
+    })
+    await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', () => resolve()))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('test server has no port')
+    const localEndpoint = `http://127.0.0.1:${address.port}`
+
+    const localCore = {
+      onEvent: vi.fn((event: string, listener: () => void) => {
+        if (event === 'core.ready') readyListeners.add(listener)
+        return () => {
+          unsubscribeSpy()
+          readyListeners.delete(listener)
+        }
+      }),
+      request: vi.fn(async (method: string) => {
+        if (method === 'router.initialize') {
+          return {
+            endpoint: localEndpoint,
+            key: 'ndr_dispose_key',
+            port: address.port,
+            state: routerState([{ name: 'api-route', hidden: false }]),
+          }
+        }
+        return { ok: true }
+      }),
+    }
+    const cancelAll = vi.fn()
+    const localService = new RouterService(localCore as never, providers as never, dir, () => undefined)
+    localService.setWebLaneBridge({ cancel: vi.fn(), cancelAll })
+    await localService.initialize()
+    expect(readyListeners.size).toBe(1)
+
+    localService.playgroundStart(
+      {
+        requestId: 'dispose-in-flight',
+        route: { kind: 'combo', combo: 'api-route' },
+        messages: [{ role: 'user', content: 'stream forever' }],
+        stream: true,
+      },
+      () => undefined,
+    )
+    await startedPromise
+
+    await localService.dispose()
+    await abortedPromise
+
+    expect(unsubscribeSpy).toHaveBeenCalledTimes(1)
+    expect(readyListeners.size).toBe(0)
+    expect(cancelAll).toHaveBeenCalledTimes(1)
+
+    // Even if a retained core.ready callback fires post-dispose, router.initialize is not called again.
+    const initCountBefore = localCore.request.mock.calls.filter(([method]) => method === 'router.initialize').length
+    const capturedListener = localCore.onEvent.mock.calls[0]?.[1] as (() => void) | undefined
+    capturedListener?.()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const initCountAfter = localCore.request.mock.calls.filter(([method]) => method === 'router.initialize').length
+    expect(initCountAfter).toBe(initCountBefore)
   })
 })

@@ -414,15 +414,89 @@ export function appBrowserConfigPath(): string {
  * the bare name would match an unrelated agent-browser install on the machine.
  */
 const DAEMON_COMMAND_MARKER = 'agent-browser/bin/agent-browser'
+const WINDOWS_TASKLIST_TIMEOUT_MS = 1_500
+const WINDOWS_PROCESS_LIST_TIMEOUT_MS = 4_000
+const WINDOWS_PROCESS_LIST_MAX_CHARS = 8 * 1024 * 1024
+const WINDOWS_PROCESS_LIST_SCRIPT =
+  'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CommandLine,ExecutablePath,CreationDate -ErrorAction SilentlyContinue' +
+  ' | Select-Object ProcessId,ParentProcessId,CommandLine,ExecutablePath,CreationDate' +
+  ' | ConvertTo-Json -Compress'
 
 export function isAgentBrowserDaemonCommand(command: string): boolean {
-  return command.replace(/\\/g, '/').includes(DAEMON_COMMAND_MARKER)
+  return command.replace(/\\/g, '/').toLowerCase().includes(DAEMON_COMMAND_MARKER)
 }
 
-interface ProcessRow {
+export interface ProcessRow {
   pid: number
   ppid: number
   command: string
+  startedAt?: number
+}
+
+function resolveWindowsPowerShellPath(): string {
+  const candidate = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  return existsSync(candidate) ? candidate : 'powershell.exe'
+}
+
+function resolveWindowsTasklistPath(): string {
+  const candidate = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tasklist.exe')
+  return existsSync(candidate) ? candidate : 'tasklist.exe'
+}
+
+/**
+ * Parse `tasklist.exe /NH /FO CSV /FI "IMAGENAME eq agent-browser*"` output.
+ * Locale-independent: real CSV rows always start with `"agent-browser...","<pid>"`,
+ * whereas localized "no matching tasks" notices never match that CSV shape.
+ */
+export function hasWindowsAgentBrowserTasklistMatch(stdout: string): boolean {
+  for (const line of stdout.split(/\r?\n/)) {
+    if (/^"agent-browser[^"]*","\d+"/i.test(line.trim())) return true
+  }
+  return false
+}
+
+function parseWindowsCreationDate(raw: unknown): number | undefined {
+  if (typeof raw !== 'string' || !raw) return undefined
+  const msMatch = raw.match(/\/Date\((\d+)/)
+  if (msMatch) {
+    const value = Number(msMatch[1])
+    return Number.isFinite(value) ? value : undefined
+  }
+  const parsed = Date.parse(raw)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+export function parseWindowsProcessRows(stdout: string): ProcessRow[] {
+  const trimmed = stdout.trim()
+  if (!trimmed) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    return []
+  }
+  const entries = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' ? [parsed] : [])
+  const rows: ProcessRow[] = []
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue
+    const record = entry as Record<string, unknown>
+    const pid = Number(record.ProcessId)
+    if (!Number.isSafeInteger(pid) || pid <= 0) continue
+    const rawPpid = Number(record.ParentProcessId)
+    const ppid = Number.isSafeInteger(rawPpid) && rawPpid >= 0 ? rawPpid : 0
+    const commandLine = typeof record.CommandLine === 'string' ? record.CommandLine.trim() : ''
+    const executablePath = typeof record.ExecutablePath === 'string' ? record.ExecutablePath.trim() : ''
+    const command = commandLine || executablePath
+    if (!command) continue
+    const startedAt = parseWindowsCreationDate(record.CreationDate)
+    rows.push({
+      pid,
+      ppid,
+      command,
+      ...(startedAt !== undefined ? { startedAt } : {}),
+    })
+  }
+  return rows
 }
 
 /**
@@ -430,12 +504,113 @@ interface ProcessRow {
  *
  * Linux is read from `/proc` rather than by spawning `ps`: this runs inside the
  * app's own shutdown, where a `ps` that is missing, blocked, or shadowed would
- * silently no-op the sweep that has to stop the daemon. Other platforms fall
- * back to `ps`.
+ * silently no-op the sweep that has to stop the daemon. Windows queries
+ * `Win32_Process` via a bounded PowerShell call, and other platforms fall back
+ * to `ps`.
  */
 async function listProcesses(): Promise<ProcessRow[]> {
+  if (process.platform === 'win32') return listWindowsProcesses()
   const fromProc = await listProcProcesses()
   return fromProc.length > 0 ? fromProc : listPsProcesses()
+}
+
+async function checkWindowsAgentBrowserProcessesPresent(): Promise<boolean | 'unknown'> {
+  if (process.platform !== 'win32') return false
+  return new Promise<boolean | 'unknown'>((resolvePromise) => {
+    let settled = false
+    const finish = (value: boolean | 'unknown'): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolvePromise(value)
+    }
+    const child = spawn(
+      resolveWindowsTasklistPath(),
+      ['/NH', '/FO', 'CSV', '/FI', 'IMAGENAME eq agent-browser*'],
+      { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true },
+    )
+    let stdout = ''
+    const timer = setTimeout(() => {
+      try { child.kill() } catch { /* already exited */ }
+      finish('unknown')
+    }, WINDOWS_TASKLIST_TIMEOUT_MS)
+    timer.unref()
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      if (stdout.length < 256 * 1024) stdout += chunk.slice(0, 256 * 1024 - stdout.length)
+    })
+    child.once('error', () => finish('unknown'))
+    child.once('close', (code) => {
+      if (code !== 0) {
+        finish('unknown')
+        return
+      }
+      finish(hasWindowsAgentBrowserTasklistMatch(stdout))
+    })
+  })
+}
+
+async function queryWindowsCimProcesses(): Promise<ProcessRow[]> {
+  if (process.platform !== 'win32') return []
+  const listing = await new Promise<string>((resolvePromise) => {
+    let settled = false
+    const finish = (value: string): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolvePromise(value)
+    }
+    const child = spawn(
+      resolveWindowsPowerShellPath(),
+      ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PROCESS_LIST_SCRIPT],
+      { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true },
+    )
+    let stdout = ''
+    const timer = setTimeout(() => {
+      console.warn(`[agent-browser] Windows process enumeration timed out after ${WINDOWS_PROCESS_LIST_TIMEOUT_MS}ms`)
+      try { child.kill() } catch { /* already exited */ }
+      finish('')
+    }, WINDOWS_PROCESS_LIST_TIMEOUT_MS)
+    timer.unref()
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      if (stdout.length < WINDOWS_PROCESS_LIST_MAX_CHARS) {
+        stdout += chunk.slice(0, WINDOWS_PROCESS_LIST_MAX_CHARS - stdout.length)
+      }
+    })
+    child.once('error', (error) => {
+      console.warn(`[agent-browser] Windows process enumeration failed: ${error.message}`)
+      finish('')
+    })
+    child.once('close', (code) => {
+      if (code !== 0) {
+        console.warn(`[agent-browser] Windows process enumeration exited with code ${String(code)}`)
+        finish('')
+        return
+      }
+      finish(stdout)
+    })
+  })
+  return parseWindowsProcessRows(listing)
+}
+
+/**
+ * Two-stage Windows process enumeration:
+ * 1. Native `tasklist.exe` pre-check (no .NET/PowerShell startup) skips the
+ *    expensive WMI/CIM query immediately when zero `agent-browser*` processes
+ *    exist on the machine.
+ * 2. Only when an `agent-browser*` process is present (or the pre-check cannot
+ *    determine) does it run `Get-CimInstance Win32_Process` for full ownership
+ *    verification (`CommandLine`, `ParentProcessId`, `CreationDate`).
+ */
+export async function listWindowsProcesses(options: {
+  checkPresent?: () => Promise<boolean | 'unknown'>
+  queryProcesses?: () => Promise<ProcessRow[]>
+} = {}): Promise<ProcessRow[]> {
+  if (!options.checkPresent && !options.queryProcesses && process.platform !== 'win32') return []
+  const present = await (options.checkPresent ? options.checkPresent() : checkWindowsAgentBrowserProcessesPresent())
+  if (present === false) return []
+  return options.queryProcesses ? options.queryProcesses() : queryWindowsCimProcesses()
 }
 
 async function listProcProcesses(): Promise<ProcessRow[]> {
@@ -483,22 +658,49 @@ async function listPsProcesses(): Promise<ProcessRow[]> {
 }
 
 function descendantPids(rows: ProcessRow[], rootPid: number): Set<number> {
-  const children = new Map<number, number[]>()
+  const rowByPid = new Map<number, ProcessRow>()
+  const children = new Map<number, ProcessRow[]>()
   for (const row of rows) {
+    rowByPid.set(row.pid, row)
     const list = children.get(row.ppid)
-    if (list) list.push(row.pid)
-    else children.set(row.ppid, [row.pid])
+    if (list) list.push(row)
+    else children.set(row.ppid, [row])
   }
   const descendants = new Set<number>()
   const queue = [rootPid]
   while (queue.length > 0) {
-    for (const child of children.get(queue.shift()!) ?? []) {
-      if (descendants.has(child)) continue
-      descendants.add(child)
-      queue.push(child)
+    const parentPid = queue.shift()!
+    const parentStartedAt = rowByPid.get(parentPid)?.startedAt
+    for (const child of children.get(parentPid) ?? []) {
+      if (descendants.has(child.pid)) continue
+      // Windows retains a departed parent's PID. A later process can reuse it,
+      // but cannot own a child created before that later process started.
+      if (parentStartedAt !== undefined && child.startedAt !== undefined && child.startedAt < parentStartedAt) continue
+      descendants.add(child.pid)
+      queue.push(child.pid)
     }
   }
   return descendants
+}
+
+function normalizePathForMatch(value: string, platform: NodeJS.Platform): string {
+  const normalized = value.replace(/\\/g, '/')
+  return platform === 'win32' ? normalized.toLowerCase() : normalized
+}
+
+function commandMentionsAppPath(
+  command: string,
+  socketDir: string,
+  configPath: string,
+  platform: NodeJS.Platform,
+): boolean {
+  const normalizedCommand = normalizePathForMatch(command, platform)
+  const normalizedSocketDir = socketDir ? normalizePathForMatch(socketDir, platform) : ''
+  const normalizedConfigPath = configPath ? normalizePathForMatch(configPath, platform) : ''
+  return Boolean(
+    (normalizedSocketDir && normalizedCommand.includes(normalizedSocketDir))
+    || (normalizedConfigPath && normalizedCommand.includes(normalizedConfigPath)),
+  )
 }
 
 /**
@@ -506,16 +708,43 @@ function descendantPids(rows: ProcessRow[], rootPid: number): Set<number> {
  * agent-browser use on the same machine.
  *
  * A daemon inherits the socket directory and config path of whoever started it,
- * so on Linux its own environment is the answer. Where that is unreadable
- * (macOS), being a descendant of this process is the next best evidence.
+ * so on Linux its own environment is authoritative. On Windows and macOS where
+ * `/proc/<pid>/environ` is unavailable, ownership is established when the
+ * process command line carries this app's `socketDir` or `configPath` (even if
+ * the short-lived CLI parent already exited) or when it is a verified
+ * descendant of this process.
  */
-function isAppOwnedDaemon(row: ProcessRow, descendants: Set<number>, socketDir: string, configPath: string): boolean {
-  try {
-    const environment = readFileSync(`/proc/${row.pid}/environ`, 'utf8')
-    return environment.includes(socketDir) || environment.includes(configPath)
-  } catch {
-    return descendants.has(row.pid)
+function isAppOwnedDaemon(
+  row: ProcessRow,
+  descendants: Set<number>,
+  socketDir: string,
+  configPath: string,
+  platform: NodeJS.Platform,
+): boolean {
+  if (platform === 'linux') {
+    try {
+      const environment = readFileSync(`/proc/${row.pid}/environ`, 'utf8')
+      return environment.includes(socketDir) || environment.includes(configPath)
+    } catch {
+      // Fall through to command-line and descendant checks when unreadable.
+    }
   }
+  if (commandMentionsAppPath(row.command, socketDir, configPath, platform)) return true
+  return descendants.has(row.pid)
+}
+
+export function selectOwnedAgentBrowserDaemons(
+  rows: ProcessRow[],
+  socketDir: string,
+  configPath: string,
+  options: { selfPid?: number; platform?: NodeJS.Platform } = {},
+): { matched: ProcessRow[]; owned: ProcessRow[] } {
+  const selfPid = options.selfPid ?? process.pid
+  const platform = options.platform ?? process.platform
+  const matched = rows.filter((row) => row.pid !== selfPid && isAgentBrowserDaemonCommand(row.command))
+  const descendants = descendantPids(rows, selfPid)
+  const owned = matched.filter((row) => isAppOwnedDaemon(row, descendants, socketDir, configPath, platform))
+  return { matched, owned }
 }
 
 /**
@@ -527,18 +756,26 @@ function isAppOwnedDaemon(row: ProcessRow, descendants: Set<number>, socketDir: 
  * the daemon lives on. Ownership is therefore checked against the daemon's own
  * process instead of against a pid file. Returns how many daemons it stopped.
  */
-export async function stopAgentBrowserDaemonProcesses(socketDir: string, configPath: string): Promise<number> {
-  const rows = await listProcesses()
-  const matched = rows.filter((row) => row.pid !== process.pid && isAgentBrowserDaemonCommand(row.command))
-  const descendants = descendantPids(rows, process.pid)
-  const owned = matched.filter((row) => isAppOwnedDaemon(row, descendants, socketDir, configPath))
+export async function stopAgentBrowserDaemonProcesses(
+  socketDir: string,
+  configPath: string,
+  options: {
+    list?: () => Promise<ProcessRow[]>
+    stop?: (pid: number) => Promise<void>
+    selfPid?: number
+    platform?: NodeJS.Platform
+  } = {},
+): Promise<number> {
+  const rows = await (options.list ? options.list() : listProcesses())
+  const { matched, owned } = selectOwnedAgentBrowserDaemons(rows, socketDir, configPath, options)
   console.log(
     `[agent-browser] daemon sweep: scanned=${rows.length} matched=${matched.length} owned=${owned.length}` +
       ` pids=${owned.map((row) => row.pid).join(',') || 'none'}`,
   )
+  const stop = options.stop ?? ((pid: number) => forceStopDaemon(pid, 0))
   let stopped = 0
   for (const row of owned) {
-    await forceStopDaemon(row.pid, 0)
+    await stop(row.pid)
     stopped += 1
   }
   return stopped

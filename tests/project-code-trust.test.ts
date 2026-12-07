@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -115,5 +115,32 @@ describe('ProjectCodeTrustStore', () => {
 
     const store = new ProjectCodeTrustStore(storePath)
     expect(store.isTrusted(workspace)).toBe(false)
+  })
+
+  it('persists rapid back-to-back updates atomically without temp file collisions', () => {
+    const stateDir = makeTempDir('nd-trust-rapid-')
+    const storePath = join(stateDir, 'project-code-trust.json')
+    const store = new ProjectCodeTrustStore(storePath)
+
+    const workspaces = Array.from({ length: 12 }, (_, index) => {
+      const dir = makeTempDir(`nd-trust-rapid-ws-${index}-`)
+      mkdirSync(join(dir, '.pi', 'extensions'), { recursive: true })
+      writeFileSync(join(dir, '.pi', 'extensions', `ext-${index}.ts`), 'export {}\n')
+      return dir
+    })
+
+    for (const dir of workspaces) {
+      store.trust(dir)
+    }
+    store.revoke(workspaces[0]!)
+    store.trust(workspaces[0]!)
+
+    const leftoverTmp = readdirSync(stateDir).filter((name) => name.endsWith('.tmp'))
+    expect(leftoverTmp).toEqual([])
+
+    const reloaded = new ProjectCodeTrustStore(storePath)
+    for (const dir of workspaces) {
+      expect(reloaded.isTrusted(dir)).toBe(true)
+    }
   })
 })

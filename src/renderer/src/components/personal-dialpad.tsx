@@ -75,7 +75,7 @@ export function PersonalDialpad({ links, onOpen, onRemoveLink, onError }: Person
                   type="button"
                   aria-label={`Remove ${tile.title} from the dialpad`}
                   title="Remove from the dialpad"
-                  className="absolute right-1 top-1 hidden size-[18px] place-items-center rounded-full border border-border bg-surface-1 text-[11px] leading-none text-faint transition-colors hover:text-destructive group-hover:grid"
+                  className="absolute right-1 top-1 hidden size-[18px] place-items-center rounded-full border border-border bg-surface-1 text-[11px] leading-none text-faint transition-colors hover:text-destructive group-hover:grid group-focus-within:grid"
                   onClick={() => onRemoveLink(tile.id)}
                 >
                   ×

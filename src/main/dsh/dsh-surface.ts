@@ -101,7 +101,8 @@ export class DshSurfaceController {
       await this.load()
       return
     }
-    this.view.webContents.reload()
+    const contents = this.view.webContents
+    if (contents && !contents.isDestroyed()) contents.reload()
   }
 
   setBackgroundColor(color: string): void {
@@ -118,7 +119,16 @@ export class DshSurfaceController {
         // The BrowserWindow may already be tearing down its content view.
       }
     }
-    if (!this.view.webContents.isDestroyed()) this.view.webContents.close()
+    // Electron may clear a WebContentsView's webContents while the parent window
+    // is already tearing down, even though the controller still holds the view.
+    const contents = this.view.webContents
+    if (contents && !contents.isDestroyed()) {
+      try {
+        contents.close()
+      } catch {
+        // Ignore teardown races if Electron already closed the WebContents.
+      }
+    }
     this.view = undefined
   }
 

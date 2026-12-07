@@ -7,6 +7,7 @@ import type {
   EngineModelOption,
   EngineSessionSummary,
   ExternalElementAttachmentView,
+  GitStatusSnapshot,
   HarnessRunFile,
   HarnessRunImage,
   HarnessRunOptions,
@@ -86,12 +87,34 @@ import { ProcessLogsDrawer, formatLogTimestamp, type ProcessLogEntry } from './P
 const TerminalDock = lazy(() => import('./TerminalDock').then((module) => ({ default: module.TerminalDock })))
 import { ProjectServerControl } from './ProjectServerControl'
 import { ChangedFilesCard } from './ChangedFilesCard'
+import { CheckpointTimeline, getWindowGitCheckpointClient } from './CheckpointTimeline'
+import { ThreadWorktreeChip } from './ThreadWorktreeChip'
 import { ChatContextPopover } from './ChatContextPopover'
 import { ZcodeModelConfigDialog } from './ZcodeModelConfigDialog'
 import { ChatGptProjectDialog } from './ChatGptProjectDialog'
 import { PromptShieldReviewDialog } from './PromptShieldReviewDialog'
 import { parsePromptShieldBlockedError, type PromptShieldBlockedPayload } from '../../../shared/prompt-shield'
 import type { WorkspaceProfile } from '../../../shared/workspace-profile'
+import type {
+  SessionWorktreeApplyOptions,
+  SessionWorktreeApplyResult,
+  SessionWorktreeInfo,
+  SessionWorktreeRemoveOptions,
+  SessionWorktreeRemoveResult,
+  SessionWorktreeStatus,
+  ThreadWorktreeMode,
+} from '../../../shared/session-worktree'
+import type { ProjectScriptCommand } from '../lib/command-registry'
+import {
+  IMPLEMENT_MODE_PERMISSION_MODE,
+  PLAN_MODE_PERMISSION_MODE,
+  buildApprovePlanPrompt,
+  buildThreadHandoffCapsule,
+  hasHandoffContent,
+  isCompletedPlanEntryInThread,
+  wrapPlanModePrompt,
+  type ThreadHandoffCapsule,
+} from '../lib/thread-handoff'
 import { GeminiGemDialog } from './GeminiGemDialog'
 import { ImageGalleryDialog, ImagePreviewDialog, MarkdownLite } from './MarkdownLite'
 import { Button } from './ui/button'
@@ -103,9 +126,12 @@ import { ChatSplitStage } from './ChatSplitStage'
 import {
   addSplitPane,
   persistSplitPanes,
+  pruneThreadCacheKeys,
   readStoredSplitPanes,
   removeSplitPane,
+  shouldRetainSessionThread,
   swapSplitPanes,
+  visibleSplitSessionIds,
   type SplitChatCandidate,
   type SplitPaneItem,
 } from '../lib/chat-split'
@@ -157,6 +183,26 @@ interface ChatPanelProps {
   onActivateBrowserTab?(tabId: string): void
   /** Human-facing workspace profile: 'general' (everyday AI work) vs 'coding' (developer tools). */
   workspaceProfile?: WorkspaceProfile | null
+  /** Opens the multi-file Review Cockpit (Upgrade 2). */
+  onReviewAll?: (() => void) | undefined
+  /** One-shot project script trigger (e.g. from Quick Launcher `core.scripts`). */
+  pendingScriptRun?: { id: string; script: ProjectScriptCommand } | null | undefined
+  onPendingScriptRunConsumed?: (() => void) | undefined
+}
+
+interface WindowGitWorktreeApi {
+  worktreeCreate?: (sessionId: string, label?: string) => Promise<SessionWorktreeInfo>
+  worktreeList?: () => Promise<SessionWorktreeInfo[]>
+  worktreeGet?: (sessionId: string) => Promise<SessionWorktreeInfo | null>
+  worktreeStatus?: (sessionId: string) => Promise<SessionWorktreeStatus>
+  worktreeApply?: (sessionId: string, options?: SessionWorktreeApplyOptions) => Promise<SessionWorktreeApplyResult>
+  worktreeRemove?: (sessionId: string, options?: SessionWorktreeRemoveOptions) => Promise<SessionWorktreeRemoveResult>
+}
+
+function getWindowGitWorktreeApi(): WindowGitWorktreeApi | null {
+  if (typeof window === 'undefined') return null
+  const git = (window as unknown as { ndDsh?: { git?: WindowGitWorktreeApi } }).ndDsh?.git
+  return git ?? null
 }
 
 const PERMISSION_MODES = [
@@ -405,7 +451,7 @@ function entriesToProcessLogs(entries: ThreadEntry[]): ProcessLogEntry[] {
   })
 }
 
-export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelected, workspaceProjectId, onOpenWorkspace, sessionsCollapsed, threadCollapsed, onToggleThreadCollapsed, onSessionsWidthChange, sessionProjectScope, projects, onSelectProject, onError, onOpenSettings, onOpenFile, onOpenLink, externalPrompt, onExternalPromptConsumed, incomingImage, onIncomingImageConsumed, sessionOpenRequest, onSessionOpenConsumed, elementAttachmentVersion, onGitEditableChange, onActivateBrowserTab, workspaceProfile = 'general' }: ChatPanelProps) {
+export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelected, workspaceProjectId, onOpenWorkspace, sessionsCollapsed, threadCollapsed, onToggleThreadCollapsed, onSessionsWidthChange, sessionProjectScope, projects, onSelectProject, onError, onOpenSettings, onOpenFile, onOpenLink, externalPrompt, onExternalPromptConsumed, incomingImage, onIncomingImageConsumed, sessionOpenRequest, onSessionOpenConsumed, elementAttachmentVersion, onGitEditableChange, onActivateBrowserTab, workspaceProfile = 'general', onReviewAll, pendingScriptRun, onPendingScriptRunConsumed }: ChatPanelProps) {
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [collapsedSessionParents, setCollapsedSessionParents] = useState<Set<string>>(new Set())
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
@@ -422,6 +468,21 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
   const [providerRoutes, setProviderRoutes] = useState<ModelProvider[]>([])
   const [providerPings, setProviderPings] = useState<Record<string, PingEntry>>({})
   const [permissionMode, setPermissionMode] = useState('workspace-write')
+  const [planMode, setPlanMode] = useState(false)
+  const [gitStatus, setGitStatus] = useState<GitStatusSnapshot | null>(null)
+  const [worktreeMode, setWorktreeMode] = useState<ThreadWorktreeMode>('local')
+  const [sessionWorktrees, setSessionWorktrees] = useState<Record<string, SessionWorktreeInfo>>({})
+  const [activeWorktreeStatus, setActiveWorktreeStatus] = useState<SessionWorktreeStatus | null>(null)
+  const [worktreeBusy, setWorktreeBusy] = useState(false)
+  const [worktreeError, setWorktreeError] = useState<string | null>(null)
+  const [pendingEngineHandoff, setPendingEngineHandoff] = useState<{
+    targetEngineId: string
+    targetEngineName: string
+    capsule: ThreadHandoffCapsule
+  } | null>(null)
+  const [handoffSubmitting, setHandoffSubmitting] = useState(false)
+  const checkpointClient = useMemo(() => getWindowGitCheckpointClient(), [])
+  const gitWorktreeApi = useMemo(() => getWindowGitWorktreeApi(), [])
   const [prompt, setPrompt] = useState('')
   const [pendingImages, setPendingImages] = useState<string[]>([])
   const [pendingFiles, setPendingFiles] = useState<HarnessRunFile[]>([])
@@ -616,7 +677,162 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
   // Non-harness sessions (and drafts of one) hide harness-only composer controls.
   const engineSessionIds = useMemo(() => new Set(engineSessions.map((session) => session.sessionId)), [engineSessions])
   const activeEngineSession = activeSessionId !== null ? engineSessions.find((session) => session.sessionId === activeSessionId) : undefined
-  const terminalCwd = activeSession?.cwd ?? activeEngineSession?.cwd
+  const activeSessionWorktree = activeSessionId !== null ? (sessionWorktrees[activeSessionId] ?? null) : null
+  const terminalCwd = activeSessionWorktree?.worktreePath ?? activeSession?.cwd ?? activeEngineSession?.cwd
+  const worktreeBranches = useMemo<Readonly<Record<string, string>>>(() => {
+    const map: Record<string, string> = {}
+    for (const [sid, info] of Object.entries(sessionWorktrees)) {
+      map[sid] = info.branch
+    }
+    return map
+  }, [sessionWorktrees])
+  const isGitRepo = Boolean(gitStatus?.repoRoot)
+  const worktreeLocked = Boolean(activeSessionId && entries.length > 0 && !activeSessionWorktree)
+
+  const refreshGitSnapshot = useCallback((): void => {
+    void window.ndDsh.git.refresh().then(setGitStatus).catch(() => undefined)
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    void window.ndDsh.git.state()
+      .then((snapshot) => { if (alive) setGitStatus(snapshot) })
+      .catch(() => { if (alive) setGitStatus(null) })
+    const offGit = window.ndDsh.git.onState((snapshot) => {
+      if (alive) setGitStatus(snapshot)
+    })
+    return () => {
+      alive = false
+      offGit()
+    }
+  }, [workspaceRoot])
+
+  const worktreeListReqRef = useRef(0)
+  const sessionWorktreesRef = useRef<Record<string, SessionWorktreeInfo>>(sessionWorktrees)
+  sessionWorktreesRef.current = sessionWorktrees
+
+  const refreshSessionWorktrees = useCallback(async (): Promise<void> => {
+    const reqId = ++worktreeListReqRef.current
+    if (!gitWorktreeApi?.worktreeList) return
+    try {
+      const items = await gitWorktreeApi.worktreeList()
+      if (worktreeListReqRef.current !== reqId) return
+      const next: Record<string, SessionWorktreeInfo> = {}
+      for (const item of items) {
+        next[item.sessionId] = item
+      }
+      setSessionWorktrees(next)
+    } catch {
+      // Non-Git workspace or bridge unavailable; keep empty cleanly.
+    }
+  }, [gitWorktreeApi])
+
+  const activeSessionIdRef = useRef<string | null>(activeSessionId)
+  activeSessionIdRef.current = activeSessionId
+  const worktreeStatusReqRef = useRef(0)
+
+  const refreshActiveWorktreeStatus = useCallback(async (sessionId: string, worktreeSessionIdOverride?: string): Promise<void> => {
+    const reqId = ++worktreeStatusReqRef.current
+    const wtSessionId = worktreeSessionIdOverride ?? sessionWorktreesRef.current[sessionId]?.sessionId ?? sessionId
+    if (!gitWorktreeApi?.worktreeStatus) {
+      if (activeSessionIdRef.current === sessionId) setActiveWorktreeStatus(null)
+      return
+    }
+    try {
+      const next = await gitWorktreeApi.worktreeStatus(wtSessionId)
+      if (worktreeStatusReqRef.current === reqId && activeSessionIdRef.current === sessionId) {
+        setActiveWorktreeStatus(next)
+      }
+    } catch {
+      if (worktreeStatusReqRef.current === reqId && activeSessionIdRef.current === sessionId) {
+        setActiveWorktreeStatus(null)
+      }
+    }
+  }, [gitWorktreeApi])
+
+  useEffect(() => {
+    void refreshSessionWorktrees()
+    return () => {
+      worktreeListReqRef.current += 1
+    }
+  }, [refreshSessionWorktrees, workspaceRoot])
+
+  useEffect(() => {
+    setWorktreeError(null)
+    setWorktreeBusy(false)
+    if (!activeSessionId) {
+      setActiveWorktreeStatus(null)
+      return
+    }
+    const existing = sessionWorktrees[activeSessionId]
+    if (existing) {
+      setWorktreeMode('worktree')
+      void refreshActiveWorktreeStatus(activeSessionId, existing.sessionId)
+      return
+    }
+    setActiveWorktreeStatus(null)
+    if (entries.length > 0) {
+      setWorktreeMode('local')
+    }
+  }, [activeSessionId, sessionWorktrees, entries.length, refreshActiveWorktreeStatus])
+
+  // Opening a script from Quick Launcher reveals the session terminal so it runs in the thread's cwd.
+  useEffect(() => {
+    if (!pendingScriptRun) return
+    setSplitMode(false)
+    setTerminalOpen(true)
+  }, [pendingScriptRun])
+
+  const handleApplyWorktreeToBase = useCallback(async (): Promise<void> => {
+    const targetSessionId = activeSessionId
+    if (!targetSessionId || !gitWorktreeApi?.worktreeApply) return
+    const wtSessionId = activeSessionWorktree?.sessionId ?? targetSessionId
+    setWorktreeBusy(true)
+    setWorktreeError(null)
+    try {
+      await gitWorktreeApi.worktreeApply(wtSessionId)
+      if (activeSessionIdRef.current === targetSessionId) {
+        await refreshActiveWorktreeStatus(targetSessionId, wtSessionId)
+      }
+      refreshGitSnapshot()
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : String(cause)
+      if (activeSessionIdRef.current === targetSessionId) setWorktreeError(msg)
+      onError(msg)
+    } finally {
+      if (activeSessionIdRef.current === targetSessionId) setWorktreeBusy(false)
+    }
+  }, [activeSessionId, activeSessionWorktree?.sessionId, gitWorktreeApi, onError, refreshActiveWorktreeStatus, refreshGitSnapshot])
+
+  const handleRemoveWorktree = useCallback(async (force?: boolean): Promise<void> => {
+    const targetSessionId = activeSessionId
+    if (!targetSessionId || !gitWorktreeApi?.worktreeRemove) return
+    const wtSessionId = activeSessionWorktree?.sessionId ?? targetSessionId
+    setWorktreeBusy(true)
+    setWorktreeError(null)
+    try {
+      await gitWorktreeApi.worktreeRemove(wtSessionId, force ? { force: true } : undefined)
+      setSessionWorktrees((current) => {
+        if (!(targetSessionId in current) && !(wtSessionId in current)) return current
+        const next = { ...current }
+        delete next[targetSessionId]
+        delete next[wtSessionId]
+        return next
+      })
+      if (activeSessionIdRef.current === targetSessionId) {
+        setActiveWorktreeStatus(null)
+        setWorktreeMode('local')
+      }
+      refreshGitSnapshot()
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : String(cause)
+      if (activeSessionIdRef.current === targetSessionId) setWorktreeError(msg)
+      onError(msg)
+    } finally {
+      if (activeSessionIdRef.current === targetSessionId) setWorktreeBusy(false)
+    }
+  }, [activeSessionId, activeSessionWorktree?.sessionId, gitWorktreeApi, onError, refreshGitSnapshot])
+
   const activeEngineId = activeEngineSession
     ? activeEngineSession.engineId
     : activeSessionId === null && draftEngineId !== null
@@ -1099,7 +1315,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
     }
   }, [onError, startEngineDraft, activeProjectId])
 
-  const selectHeaderEngine = useCallback((engineId: string): void => {
+  const applyBlankEngineSwitch = useCallback((engineId: string): void => {
     try {
       if (engineId === ND_HARNESS_ENGINE_ID) {
         localStorage.removeItem(PREFERRED_CHAT_ENGINE_STORAGE_KEY)
@@ -1110,7 +1326,6 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
     } catch {
       // ignore storage failure
     }
-    if (engineId === activeEngineId) return
     if (engineId === ND_HARNESS_ENGINE_ID) {
       // Return to the default ND Agent thread without an eager session.create:
       // the session is created on first send, so selecting Default also works
@@ -1120,7 +1335,120 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
       return
     }
     startEngineDraft(engineId)
-  }, [activeEngineId, startEngineDraft])
+  }, [startEngineDraft])
+
+  const handoffRequestSeqRef = useRef(0)
+
+  const selectHeaderEngine = useCallback((engineId: string): void => {
+    if (engineId === activeEngineId) return
+    if (!hasHandoffContent(entries)) {
+      applyBlankEngineSwitch(engineId)
+      return
+    }
+    const targetEngineName = engines.find((engine) => engine.id === engineId)?.name
+      ?? (engineId === ND_HARNESS_ENGINE_ID ? 'ND Harness' : engineId)
+    const baseInput = {
+      entries,
+      sourceEngine: activeEngineName,
+      targetEngine: targetEngineName,
+      ...(activeSessionId ? { sessionId: activeSessionId } : {}),
+      ...(activeSessionWorktree?.branch ?? gitStatus?.branch ? { branch: activeSessionWorktree?.branch ?? gitStatus?.branch ?? undefined } : {}),
+      ...(activeSessionWorktree?.worktreePath ? { worktreePath: activeSessionWorktree.worktreePath } : {}),
+      ...(activeWorkspaceRoot ? { workspaceRoot: activeWorkspaceRoot } : {}),
+      changedFiles,
+      ...(prompt.trim() ? { nextInstruction: prompt.trim() } : {}),
+    }
+    const initialCapsule = buildThreadHandoffCapsule(baseInput)
+    const reqId = ++handoffRequestSeqRef.current
+    setPendingEngineHandoff({ targetEngineId: engineId, targetEngineName, capsule: initialCapsule })
+
+    if (activeSessionId && checkpointClient) {
+      void checkpointClient.list(activeSessionId)
+        .then((records) => {
+          if (handoffRequestSeqRef.current !== reqId) return
+          const latest = records.find((record) => record.label !== 'before-restore') ?? records[0]
+          if (!latest) return
+          const enriched = buildThreadHandoffCapsule({
+            ...baseInput,
+            latestCheckpointId: latest.id,
+            latestCheckpointLabel: latest.label,
+          })
+          setPendingEngineHandoff((current) =>
+            current && current.targetEngineId === engineId
+              ? { ...current, capsule: enriched }
+              : current,
+          )
+        })
+        .catch(() => undefined)
+    }
+  }, [
+    activeEngineId,
+    activeEngineName,
+    activeSessionId,
+    activeSessionWorktree,
+    activeWorkspaceRoot,
+    applyBlankEngineSwitch,
+    changedFiles,
+    checkpointClient,
+    engines,
+    entries,
+    gitStatus?.branch,
+    prompt,
+  ])
+
+  const confirmEngineHandoff = useCallback(async (mode: 'send' | 'draft'): Promise<void> => {
+    const handoff = pendingEngineHandoff
+    if (!handoff || handoffSubmitting) return
+    const { targetEngineId, capsule } = handoff
+    const preservedWorktreePath = activeSessionWorktree?.worktreePath
+    if (mode === 'draft') {
+      setPendingEngineHandoff(null)
+      applyBlankEngineSwitch(targetEngineId)
+      setPrompt(capsule.prompt)
+      requestAnimationFrame(() => textareaRef.current?.focus())
+      return
+    }
+    setHandoffSubmitting(true)
+    try {
+      applyBlankEngineSwitch(targetEngineId)
+      const effectivePermission = planMode ? PLAN_MODE_PERMISSION_MODE : permissionMode
+      const runOptions: HarnessRunOptions = {
+        permissionMode: effectivePermission,
+        ...(targetEngineId !== ND_HARNESS_ENGINE_ID ? { engineId: targetEngineId } : {}),
+        ...(preservedWorktreePath ? { workspaceCwd: preservedWorktreePath } : {}),
+      }
+      const result = await window.ndDsh.harness.run(capsule.prompt, runOptions)
+      setPendingEngineHandoff(null)
+      setPrompt('')
+      storeSessionProject(result.sessionId, activeProjectId ?? PERSONAL_PROJECT_ID)
+      setActiveSessionId(result.sessionId)
+      if (targetEngineId !== ND_HARNESS_ENGINE_ID) setDraftEngineId(null)
+      void refreshEngineSessions()
+      if (!sessions.some((s) => s.sessionId === result.sessionId)) void refreshSessions()
+    } catch (cause) {
+      onError(ipcFailureMessage(cause instanceof Error ? cause.message : String(cause)))
+    } finally {
+      setHandoffSubmitting(false)
+    }
+  }, [
+    activeProjectId,
+    activeSessionWorktree?.worktreePath,
+    applyBlankEngineSwitch,
+    handoffSubmitting,
+    onError,
+    pendingEngineHandoff,
+    permissionMode,
+    planMode,
+    refreshEngineSessions,
+    refreshSessions,
+    sessions,
+  ])
+
+  const startBlankEngineSwitch = useCallback((): void => {
+    const handoff = pendingEngineHandoff
+    setPendingEngineHandoff(null)
+    if (handoff) applyBlankEngineSwitch(handoff.targetEngineId)
+  }, [applyBlankEngineSwitch, pendingEngineHandoff])
 
   useEffect(() => {
     void refreshSessions()
@@ -1601,9 +1929,19 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
     return offEvent
   }, [])
 
+  const visibleSessionIds = useMemo(
+    () => visibleSplitSessionIds(activeSessionId, splitMode, splitPanes),
+    [activeSessionId, splitMode, splitPanes],
+  )
+  const visibleSessionIdSet = useMemo(() => new Set(visibleSessionIds), [visibleSessionIds])
+
   useEffect(() => {
-    void window.ndDsh.dsh.selectSession?.(activeSessionId)
-  }, [activeSessionId])
+    if (window.ndDsh.dsh.setVisibleSessions) {
+      void window.ndDsh.dsh.setVisibleSessions(visibleSessionIds)
+    } else {
+      void window.ndDsh.dsh.selectSession?.(activeSessionId)
+    }
+  }, [visibleSessionIds, activeSessionId])
 
   function handleFrame(frame: DshEventFrame): void {
     const sessionId = frame.sessionId
@@ -1726,7 +2064,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
         setEngineSessions((current) =>
           current.map((s) => (s.sessionId === sessionId ? { ...s, running: Boolean(frame.running) } : s))
         )
-        if (sessionId !== activeSessionId && !(activeSessionId === null && draftEngineId !== null)) {
+        if (!shouldRetainSessionThread(sessionId, visibleSessionIdSet, activeSessionId, draftEngineId)) {
           setThreads((current) => {
             if (!(sessionId in current)) return current
             const next = { ...current }
@@ -1752,7 +2090,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
           const steeredText = messageText(data.message) ?? messageText(envelope.data)
           if (steeredText) settleSteering(sessionId, steeredText)
         }
-        if (sessionId !== activeSessionId && !(activeSessionId === null && draftEngineId !== null)) {
+        if (!shouldRetainSessionThread(sessionId, visibleSessionIdSet, activeSessionId, draftEngineId)) {
           setThreads((current) => {
             if (!(sessionId in current)) return current
             const next = { ...current }
@@ -1767,8 +2105,8 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
           if (next === previous) return current
           const updated = { ...current, [sessionId]: next }
           const keys = Object.keys(updated)
-          if (keys.length > 12) {
-            const keep = new Set([activeSessionId, ...keys.slice(-10)].filter(Boolean))
+          const keep = pruneThreadCacheKeys(keys, visibleSessionIds)
+          if (keep) {
             const pruned: Record<string, ThreadEntry[]> = {}
             for (const key of keys) {
               if (keep.has(key)) pruned[key] = updated[key]!
@@ -1852,16 +2190,18 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
   const feed = useMemo(() => {
     const groups = groupEntries(entries)
     const promptAtEntry = new Map<string, string>()
+    const entryIndexById = new Map<string, number>()
     let lastPrompt: string | undefined
-    for (const item of entries) {
+    entries.forEach((item, index) => {
+      entryIndexById.set(item.id, index)
       if (item.kind === 'user') lastPrompt = item.text
       if (lastPrompt !== undefined) promptAtEntry.set(item.id, lastPrompt)
-    }
+    })
     let lastAssistantIndex = -1
     groups.forEach((group, index) => {
       if (group.kind === 'entry' && group.entry.kind === 'assistant') lastAssistantIndex = index
     })
-    return { groups, promptAtEntry, lastAssistantIndex }
+    return { groups, promptAtEntry, entryIndexById, lastAssistantIndex }
   }, [entries])
 
   // ChatGPT-style scroll: follow the newest content only while the user is
@@ -2047,9 +2387,18 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
     message: OutboundChatMessage,
     source: 'composer' | 'queue' | 'steer',
     sessionId?: string | null,
+    override?: { permissionMode?: string | undefined; skipPlanWrap?: boolean | undefined },
   ): Promise<boolean> => {
     const input = message.text
-    const outbound = input.trim() ? input : 'Please review the attached file(s) and continue.'
+    const rawOutbound = input.trim() ? input : 'Please review the attached file(s) and continue.'
+    const usePlanMode = planMode && source === 'composer' && override?.skipPlanWrap !== true
+    const effectivePermissionMode = override?.permissionMode ?? (usePlanMode ? PLAN_MODE_PERMISSION_MODE : permissionMode)
+    const outbound = usePlanMode
+      ? wrapPlanModePrompt(rawOutbound, {
+          ...(activeSessionWorktree?.branch ?? gitStatus?.branch ? { branch: activeSessionWorktree?.branch ?? gitStatus?.branch ?? undefined } : {}),
+          ...(changedFiles.length > 0 ? { focusFiles: changedFiles } : {}),
+        })
+      : rawOutbound
     const targetSessionId = sessionId ?? activeSessionId
     // A drafted engine chat has no session yet: the first send creates it on
     // that engine (router-side); harness sends stay exactly as before.
@@ -2059,11 +2408,12 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
     const engineModelOption = source !== 'steer' && supportsEngineModels && engineModel !== null
       ? { model: engineModel }
       : {}
+    const existingWorktree = targetSessionId !== null ? (sessionWorktrees[targetSessionId] ?? null) : null
     const options = targetSessionId !== null
-      ? { sessionId: targetSessionId, permissionMode, ...engineModelOption }
+      ? { sessionId: targetSessionId, permissionMode: effectivePermissionMode, ...engineModelOption }
       : draftEngine !== null
-        ? { engineId: draftEngine, permissionMode, ...engineModelOption }
-        : { permissionMode }
+        ? { engineId: draftEngine, permissionMode: effectivePermissionMode, ...engineModelOption }
+        : { permissionMode: effectivePermissionMode }
     const imageOption = message.images.length > 0 ? { images: message.images } : {}
     const fileOption = message.files.length > 0 ? { files: message.files } : {}
     const sid = targetSessionId ?? 'draft'
@@ -2083,6 +2433,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
     }))
     let runOptions: HarnessRunOptions = {
       ...options,
+      ...(existingWorktree ? { workspaceCwd: existingWorktree.worktreePath } : {}),
       ...(source === 'steer' ? { mode: 'steer' as const } : {}),
       ...imageOption,
       ...fileOption,
@@ -2101,7 +2452,41 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
           ...(message.skillSelectionId ? { skillSelectionId: message.skillSelectionId } : {}),
         }
       }
+      // Per-thread isolated Git worktree creation on first send when Worktree mode is active.
+      let createdWorktree: SessionWorktreeInfo | null = null
+      if (source === 'composer' && worktreeMode === 'worktree' && !existingWorktree && gitWorktreeApi?.worktreeCreate) {
+        setWorktreeBusy(true)
+        setWorktreeError(null)
+        try {
+          let worktreeSessionId = targetSessionId
+          if (worktreeSessionId === null && draftEngine === null) {
+            const created = await window.ndDsh.dsh.rpc('session.create', {})
+            const createdId = ((created.value ?? {}) as { sessionId?: string }).sessionId
+            if (typeof createdId === 'string') {
+              worktreeSessionId = createdId
+              storeSessionProject(createdId, activeProjectId ?? PERSONAL_PROJECT_ID)
+              setSessions((current) => [{ sessionId: createdId, updatedAt: Date.now(), running: false, blank: true }, ...current])
+              setThreads((current) => ({ ...current, [createdId]: [] }))
+              runOptions = { ...runOptions, sessionId: createdId }
+            }
+          }
+          const wtKey = worktreeSessionId ?? crypto.randomUUID()
+          createdWorktree = await gitWorktreeApi.worktreeCreate(wtKey, rawOutbound.slice(0, 60))
+          setSessionWorktrees((current) => ({ ...current, [createdWorktree!.sessionId]: createdWorktree! }))
+          runOptions = { ...runOptions, workspaceCwd: createdWorktree.worktreePath }
+        } catch (cause) {
+          const msg = cause instanceof Error ? cause.message : String(cause)
+          setWorktreeError(msg)
+          throw cause
+        } finally {
+          setWorktreeBusy(false)
+        }
+      }
       const result = await window.ndDsh.harness.run(outbound, runOptions)
+      if (createdWorktree && result.sessionId !== createdWorktree.sessionId) {
+        const boundWorktree = createdWorktree
+        setSessionWorktrees((current) => ({ ...current, [result.sessionId]: boundWorktree }))
+      }
       if (source === 'composer') {
         selectedSkillScope.current = null
         setPrompt('')
@@ -2118,9 +2503,18 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
       storeSessionProject(result.sessionId, activeProjectId ?? PERSONAL_PROJECT_ID)
       setActiveSessionId(result.sessionId)
       if (draftEngine !== null) setDraftEngineId(null)
+      if (existingWorktree || createdWorktree) {
+        const activeWt = createdWorktree ?? existingWorktree
+        void refreshActiveWorktreeStatus(result.sessionId, activeWt?.sessionId)
+      }
       // Engine turns can create the chat's browser tab; refresh so selecting
-      // the chat activates it.
-      void refreshEngineSessions()
+      // the chat activates it, and reconcile finished engine transcripts so a
+      // completed web/direct turn never misses its assistant reply after a
+      // draft-to-active handoff.
+      void refreshEngineSessions().then((items) => {
+        const finished = items.find((session) => session.sessionId === result.sessionId)
+        if (finished && !finished.running) void loadEngineTranscript(result.sessionId)
+      })
       void refreshElementChips()
       // User messages arrive through session events, including on retry.
       if (!sessions.some((s) => s.sessionId === result.sessionId)) void refreshSessions()
@@ -2252,7 +2646,10 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
       storeSessionProject(result.sessionId, activeProjectId ?? PERSONAL_PROJECT_ID)
       setActiveSessionId(result.sessionId)
       if (pending.draftEngine !== null) setDraftEngineId(null)
-      void refreshEngineSessions()
+      void refreshEngineSessions().then((items) => {
+        const finished = items.find((session) => session.sessionId === result.sessionId)
+        if (finished && !finished.running) void loadEngineTranscript(result.sessionId)
+      })
       void refreshElementChips()
       if (!sessions.some((s) => s.sessionId === result.sessionId)) void refreshSessions()
     } catch (cause) {
@@ -2327,7 +2724,10 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
       storeSessionProject(result.sessionId, activeProjectId ?? PERSONAL_PROJECT_ID)
       setActiveSessionId(result.sessionId)
       if (draftEngine !== null) setDraftEngineId(null)
-      void refreshEngineSessions()
+      void refreshEngineSessions().then((items) => {
+        const finished = items.find((session) => session.sessionId === result.sessionId)
+        if (finished && !finished.running) void loadEngineTranscript(result.sessionId)
+      })
       void refreshElementChips()
       // User messages arrive through session events, including on retry.
       if (!sessions.some((s) => s.sessionId === result.sessionId)) void refreshSessions()
@@ -2426,13 +2826,30 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
     }
   }, [closeMention, supportsEngineModels])
 
+  const approvePlan = async (): Promise<void> => {
+    if (busy || submitting) return
+    setPlanMode(false)
+    setPermissionMode(IMPLEMENT_MODE_PERMISSION_MODE)
+    if (activeEngineId !== ND_NATIVE_ENGINE_ID) {
+      void window.ndDsh.harness.setPermissionMode(IMPLEMENT_MODE_PERMISSION_MODE).catch(() => undefined)
+    }
+    const approvalPrompt = buildApprovePlanPrompt()
+    await submitChatMessage(
+      { id: crypto.randomUUID(), text: approvalPrompt, images: [], files: [] },
+      'composer',
+      activeSessionId,
+      { permissionMode: IMPLEMENT_MODE_PERMISSION_MODE, skipPlanWrap: true },
+    )
+  }
+
   // Feed rows are memoized, so the handlers they receive must keep one identity
   // while still calling the latest closures.
-  const feedHandlerRef = useRef({ answerApproval, retry, switchModel, openAntigravityAccountTerminal, onOpenFile, onOpenLink })
-  feedHandlerRef.current = { answerApproval, retry, switchModel, openAntigravityAccountTerminal, onOpenFile, onOpenLink }
+  const feedHandlerRef = useRef({ answerApproval, approvePlan, retry, switchModel, openAntigravityAccountTerminal, onOpenFile, onOpenLink })
+  feedHandlerRef.current = { answerApproval, approvePlan, retry, switchModel, openAntigravityAccountTerminal, onOpenFile, onOpenLink }
   const feedHandlers = useMemo(() => ({
     answerApproval: (entry: Extract<ThreadEntry, { kind: 'approval' }>, outcome: 'allowed-once' | 'rejected') =>
       feedHandlerRef.current.answerApproval(entry, outcome),
+    approvePlan: () => { void feedHandlerRef.current.approvePlan() },
     retry: (retryPrompt: string) => feedHandlerRef.current.retry(retryPrompt),
     switchModel: () => feedHandlerRef.current.switchModel(),
     switchAccount: () => { void feedHandlerRef.current.openAntigravityAccountTerminal() },
@@ -2491,7 +2908,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
     return new Date(session.updatedAt).toLocaleDateString()
   }
 
-  const sessionTitle = (session: SessionSummary): string => {
+  function sessionTitle(session: SessionSummary): string {
     const title = session.projections?.values?.title
     return cleanThreadTitle(typeof title === 'string' ? title : undefined)
   }
@@ -3036,6 +3453,19 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {activeSessionId && checkpointClient ? (
+              <CheckpointTimeline
+                sessionId={activeSessionId}
+                client={checkpointClient}
+                currentBranch={activeSessionWorktree?.branch ?? gitStatus?.branch ?? null}
+                onRestored={() => {
+                  refreshGitSnapshot()
+                  if (activeSessionId) void refreshActiveWorktreeStatus(activeSessionId)
+                }}
+                onError={onError}
+                compact
+              />
+            ) : null}
             <Button
               variant="ghost"
               size="xs"
@@ -3093,11 +3523,31 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
             onEnsureLoaded={ensureSplitSessionLoaded}
             onSendMessage={sendSplitMessage}
             onStopSession={stopSplitSession}
+            worktreeBranches={worktreeBranches}
             {...(onOpenFile ? { onOpenFile } : {})}
             {...(onOpenLink ? { onOpenLink } : {})}
           />
         ) : (
         <>
+
+        {isGitRepo || activeSessionWorktree ? (
+          <div className="flex items-center justify-between gap-2 border-b border-border-soft bg-surface-0/40 px-3 py-1.5">
+            <ThreadWorktreeChip
+              mode={activeSessionWorktree ? 'worktree' : worktreeMode}
+              locked={worktreeLocked}
+              disabled={!isGitRepo || busy || submitting}
+              {...(!isGitRepo ? { disabledReason: 'Open a Git repository to isolate threads in worktrees' } : {})}
+              worktree={activeSessionWorktree}
+              status={activeWorktreeStatus}
+              busy={worktreeBusy}
+              error={worktreeError}
+              onModeChange={setWorktreeMode}
+              onApplyToBase={handleApplyWorktreeToBase}
+              onRemove={handleRemoveWorktree}
+              {...(activeSessionId ? { onRefreshStatus: () => refreshActiveWorktreeStatus(activeSessionId) } : {})}
+            />
+          </div>
+        ) : null}
 
         {/* Harness runtime health is a harness-thread concern; engine chats
             authenticate natively and never route through ND providers. */}
@@ -3130,7 +3580,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
 
         {activeEngineId === CHATGPT_WEB_ENGINE_ID ? (
           <div className="mx-3 mt-2.5 space-y-1.5">
-            <div className="flex items-center justify-between gap-2 rounded-[7px] border border-border-soft bg-surface-1 px-2.5 py-1.5 text-[10px]">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-[7px] border border-border-soft bg-surface-1 px-2.5 py-1.5 text-[10px]">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="shrink-0 font-medium text-soft">ChatGPT Project:</span>
               {chatGptProjectBinding ? (
@@ -3185,7 +3635,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
 
         {activeEngineId === GEMINI_WEB_ENGINE_ID || activeEngineId === AISTUDIO_WEB_ENGINE_ID ? (
           <div className="mx-3 mt-2.5 space-y-1.5">
-            <div className="flex items-center justify-between gap-2 rounded-[7px] border border-border-soft bg-surface-1 px-2.5 py-1.5 text-[10px]">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-[7px] border border-border-soft bg-surface-1 px-2.5 py-1.5 text-[10px]">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="shrink-0 font-medium text-soft">
                   {activeEngineId === AISTUDIO_WEB_ENGINE_ID ? 'AI Studio App:' : 'Gemini / AI Studio:'}
@@ -3304,7 +3754,18 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
         })()}
 
         {changedFiles.length > 0 ? (
-          <ChangedFilesCard files={changedFiles} {...(onOpenFile ? { onOpenFile } : {})} onError={onError} />
+          <ChangedFilesCard
+            files={changedFiles}
+            sessionId={activeSessionId}
+            currentBranch={activeSessionWorktree?.branch ?? gitStatus?.branch ?? null}
+            {...(onOpenFile ? { onOpenFile } : {})}
+            {...(onReviewAll ? { onReviewAll } : {})}
+            onCheckpointRestored={() => {
+              refreshGitSnapshot()
+              if (activeSessionId) void refreshActiveWorktreeStatus(activeSessionId)
+            }}
+            onError={onError}
+          />
         ) : null}
 
         <div className="relative min-h-0 flex-1">
@@ -3413,6 +3874,14 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
           {feed.groups.map((group, index) => {
             const isLastAssistant = index === feed.lastAssistantIndex
             const entryRetryPrompt = group.kind === 'entry' && group.entry.kind === 'user' ? group.entry.text : feed.promptAtEntry.get(group.key)
+            const entryIndex = group.kind === 'entry' ? feed.entryIndexById.get(group.entry.id) : undefined
+            const showApprovePlan = Boolean(
+              isLastAssistant
+              && !busy
+              && !submitting
+              && entryIndex !== undefined
+              && isCompletedPlanEntryInThread(entries, entryIndex),
+            )
             // Off-screen rows skip layout and paint; `auto` remembers each row's
             // rendered height so scrolling back does not jump.
             return (
@@ -3427,6 +3896,8 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
                   <MemoThreadEntryView
                     entry={group.entry}
                     isLastAssistant={isLastAssistant}
+                    showApprovePlan={showApprovePlan}
+                    onApprovePlan={feedHandlers.approvePlan}
                     {...(entryRetryPrompt ? { retryPrompt: entryRetryPrompt } : {})}
                     onAnswerApproval={feedHandlers.answerApproval}
                     onRetry={feedHandlers.retry}
@@ -3481,6 +3952,14 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               {...(switchAccountTerminalOpen || !terminalCwd ? {} : { cwd: terminalCwd })}
               onOpenChange={switchAccountTerminalOpen ? setSwitchAccountTerminalOpen : setTerminalOpen}
               onError={onError}
+              {...(!switchAccountTerminalOpen ? {
+                onFixInChat: (fixPrompt: string) => {
+                  setPrompt(fixPrompt)
+                  requestAnimationFrame(() => textareaRef.current?.focus())
+                },
+                ...(pendingScriptRun !== undefined ? { pendingScriptRun } : {}),
+                ...(onPendingScriptRunConsumed ? { onPendingScriptRunConsumed } : {}),
+              } : {})}
             />
           </Suspense>
         ) : null}
@@ -3862,6 +4341,29 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
                   <span>{activeEngineName}</span>
                 </span>
               )}
+              <button
+                type="button"
+                data-testid="plan-mode-toggle"
+                aria-pressed={planMode}
+                title={
+                  planMode
+                    ? 'Plan Mode active — next turn runs read-only and produces an implementation plan for approval'
+                    : 'Toggle Plan Mode (read-only planning before editing files)'
+                }
+                onClick={() => {
+                  setPlanMode((current) => !current)
+                  setPermissionMenuOpen(false)
+                }}
+                className={cn(
+                  'flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[7px] border px-2 py-1 text-[11px] font-medium transition-colors',
+                  planMode
+                    ? 'border-primary/35 bg-primary/[0.12] text-primary hover:bg-primary/[0.18]'
+                    : 'border-border-soft text-faint hover:bg-accent hover:text-foreground',
+                )}
+              >
+                <span>Plan</span>
+                {planMode ? <span className="text-[9.5px] opacity-80">· read-only</span> : null}
+              </button>
               <ChatContextPopover
                 key={activeSessionId ?? 'draft'}
                 sessionId={onHarnessThread ? activeSessionId : null}
@@ -4142,7 +4644,7 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
               side="top"
               align="start"
               triggerClassName="h-[26px] w-[132px] rounded-[7px] px-2 text-[11px]"
-              title="Coding engine — selecting another engine starts a new chat"
+              title="Coding engine — switch engines with optional context-preserving thread handoff"
             />
             <button
               type="button"
@@ -4215,6 +4717,74 @@ export function ChatPanel({ status, workspaceRoot, workspaceName, workspaceSelec
           </Button>
         </aside>
       ) : null}
+      <Dialog
+        open={pendingEngineHandoff !== null}
+        onOpenChange={(open) => {
+          if (!open && !handoffSubmitting) setPendingEngineHandoff(null)
+        }}
+      >
+        <DialogContent className="max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle>
+              Hand off thread to {pendingEngineHandoff?.targetEngineName ?? 'engine'}?
+            </DialogTitle>
+            <DialogDescription>
+              Carry your goal, recent turns, workspace/worktree state, changed files, and latest checkpoint into {pendingEngineHandoff?.targetEngineName ?? 'the new engine'} — or start a fresh blank chat instead.
+            </DialogDescription>
+          </DialogHeader>
+          {pendingEngineHandoff ? (
+            <div className="flex flex-col gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-faint">
+                <span className="rounded-md border border-border-soft bg-surface-1 px-2 py-0.5 text-soft">
+                  {pendingEngineHandoff.capsule.includedTurns} turn{pendingEngineHandoff.capsule.includedTurns === 1 ? '' : 's'}
+                </span>
+                {pendingEngineHandoff.capsule.changedFilesCount > 0 ? (
+                  <span className="rounded-md border border-border-soft bg-surface-1 px-2 py-0.5 text-soft">
+                    {pendingEngineHandoff.capsule.changedFilesCount} changed file{pendingEngineHandoff.capsule.changedFilesCount === 1 ? '' : 's'}
+                  </span>
+                ) : null}
+                <span className="rounded-md border border-border-soft bg-surface-1 px-2 py-0.5 font-mono text-[10px] text-faint">
+                  {pendingEngineHandoff.capsule.charCount} chars{pendingEngineHandoff.capsule.truncated ? ' (bounded)' : ''}
+                </span>
+              </div>
+              <pre className="m-0 max-h-[210px] overflow-auto whitespace-pre-wrap rounded-lg border border-border-soft bg-surface-0 p-2.5 font-mono text-[10.5px]/[1.45] text-soft">
+                {pendingEngineHandoff.capsule.prompt}
+              </pre>
+            </div>
+          ) : null}
+          <DialogFooter className="gap-1.5 sm:justify-between">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={handoffSubmitting}
+              onClick={startBlankEngineSwitch}
+            >
+              Start blank chat
+            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={handoffSubmitting}
+                onClick={() => void confirmEngineHandoff('draft')}
+              >
+                Edit in composer
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={handoffSubmitting}
+                data-testid="confirm-engine-handoff"
+                onClick={() => void confirmEngineHandoff('send')}
+              >
+                {handoffSubmitting ? 'Handing off…' : `Hand off to ${pendingEngineHandoff?.targetEngineName ?? 'engine'}`}
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <PromptShieldReviewDialog
         open={shieldReview !== null}
         payload={shieldReview?.payload ?? null}
@@ -4506,6 +5076,8 @@ function compactModelLabel(value: string): string {
 interface ThreadEntryViewProps {
   entry: ThreadEntry
   isLastAssistant?: boolean
+  showApprovePlan?: boolean
+  onApprovePlan?(): void
   retryPrompt?: string
   onAnswerApproval?(entry: Extract<ThreadEntry, { kind: 'approval' }>, outcome: 'allowed-once' | 'rejected'): void
   onOpenFile?(relativePath: string): void
@@ -4561,7 +5133,7 @@ function UserMessageImages({ images }: { images: ThreadImage[] }) {
   )
 }
 
-function ThreadEntryView({ entry, isLastAssistant, retryPrompt, onAnswerApproval, onOpenFile, onOpenLink, onRetry, onSwitchModel, onSwitchAccount, onConfigureModel }: ThreadEntryViewProps) {
+function ThreadEntryView({ entry, isLastAssistant, showApprovePlan, onApprovePlan, retryPrompt, onAnswerApproval, onOpenFile, onOpenLink, onRetry, onSwitchModel, onSwitchAccount, onConfigureModel }: ThreadEntryViewProps) {
   switch (entry.kind) {
     case 'user':
       return (
@@ -4596,6 +5168,19 @@ function ThreadEntryView({ entry, isLastAssistant, retryPrompt, onAnswerApproval
               return <MarkdownLite key={index} text={segment.text} {...(onOpenFile ? { onOpenFile } : {})} {...(onOpenLink ? { onOpenLink } : {})} />
             })}
             {entry.streaming ? <span className="ml-0.5 inline-block h-[13px] w-1.5 animate-caret-blink bg-primary align-bottom" /> : null}
+            {!entry.streaming && showApprovePlan && onApprovePlan ? (
+              <div className="mt-2.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="approve-plan-button"
+                  onClick={onApprovePlan}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-[8px] border border-primary/35 bg-primary/[0.12] px-3 py-1.5 text-[11.5px] font-semibold text-primary transition-colors hover:bg-primary/[0.20] focus-visible:outline-2 focus-visible:outline-primary [&_svg]:size-3.5"
+                >
+                  <CheckIcon />
+                  <span>Approve Plan &amp; Implement</span>
+                </button>
+              </div>
+            ) : null}
             {!entry.streaming ? (
               <div className="mt-1 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                 <CopyMessageButton text={entry.text} labeled />

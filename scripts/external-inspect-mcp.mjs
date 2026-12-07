@@ -229,7 +229,7 @@ function runMcpServer() {
       let message
       try { message = JSON.parse(line) } catch { continue }
       handleMessage(message).catch((error) => {
-        if (typeof message.id === 'number') {
+        if (message.id !== undefined && message.id !== null) {
           writeMessage({ jsonrpc: '2.0', id: message.id, result: { isError: true, content: [{ type: 'text', text: `tool error: ${error.message}` }] } })
         }
       })
@@ -252,6 +252,12 @@ async function handleMessage(message) {
     return
   }
   if (message.method === 'notifications/initialized') return
+  if (message.method === 'ping') {
+    if (message.id !== undefined && message.id !== null) {
+      writeMessage({ jsonrpc: '2.0', id: message.id, result: {} })
+    }
+    return
+  }
   if (message.method === 'tools/list') {
     writeMessage({ jsonrpc: '2.0', id: message.id, result: { tools: TOOLS } })
     return
@@ -271,7 +277,7 @@ async function handleMessage(message) {
     }
     return
   }
-  if (typeof message.id === 'number') {
+  if (message.id !== undefined && message.id !== null) {
     writeMessage({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `method not found: ${message.method}` } })
   }
 }

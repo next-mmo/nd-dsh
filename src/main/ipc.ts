@@ -55,6 +55,10 @@ import { registerLiveIpc } from './live/live-ipc.js'
 import { HomeStore } from './home/home-store.js'
 import type { GitService } from './git/git-service.js'
 import type { GitExecRunner } from './git/git-cli.js'
+import type { PrService } from './git/pr-service.js'
+import type { SessionWorktreeService } from './git/session-worktree-service.js'
+import type { GitCreatePrRequest, GitShipRequest } from '../shared/git-ship-draft.js'
+import type { SessionWorktreeApplyOptions, SessionWorktreeRemoveOptions } from '../shared/session-worktree.js'
 import type { CoreMedia } from './core/core-media.js'
 import type { CoreClipboard } from './core/core-clipboard.js'
 import type { CoreMediaKeys } from './core/core-media-keys.js'
@@ -117,6 +121,8 @@ interface IpcDependencies {
   externalElements: ExternalElementStage
   recentPicks: RecentPickStore
   git: GitService
+  sessionWorktrees?: SessionWorktreeService
+  prService?: PrService
   /** nd-core owns bounded, cancellable extension snapshots. */
   corePackageSnapshot: PackageSnapshot
   /** nd-core-backed Git for the workflow-plugin and extension-package pipelines. */
@@ -127,6 +133,8 @@ interface IpcDependencies {
   coreClipboard?: CoreClipboard
   /** Notified when the renderer switches active chat session in ChatPanel. */
   onSessionSelected?: (sessionId: string | undefined) => void
+  /** Notified when the set of visible chat sessions changes (single or split view). */
+  onVisibleSessionsChanged?: (sessionIds: string[]) => void
   /** nd-core-backed OS media transport keys, the launcher transport fallback. */
   coreMediaKeys?: CoreMediaKeys
   coreSystemVolume?: CoreSystemVolume
@@ -874,7 +882,16 @@ export function registerIpc(deps: IpcDependencies): () => void {
     const mode = options?.mode ?? 'full'
     const capture = inspectScope === 'self'
       ? await captureSelfWindow(deps.window, options?.rect)
-      : await capturePrimaryDisplay(options?.rect)
+      : await capturePrimaryDisplay(options?.rect).catch(async (error) => {
+        // Locked/sleeping Windows displays or headless desktop sessions return
+        // an empty screen thumbnail from desktopCapturer; fall back to the live
+        // app window so a capture shortcut still delivers a real PNG attachment.
+        const message = error instanceof Error ? error.message : String(error)
+        if (/empty image|No capturable display/i.test(message)) {
+          return captureSelfWindow(deps.window, options?.rect)
+        }
+        throw error
+      })
     clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(capture.data, 'base64')))
     return { ...capture, mode, copiedToClipboard: true }
   }
@@ -1094,7 +1111,21 @@ export function registerIpc(deps: IpcDependencies): () => void {
   })
   handle(IPC.dshRespond, (_event, rpcId, value) => deps.engineRouter.respond(asString(rpcId, 'RPC id', 128), value))
   handle(IPC.dshSelectSession, (_event, sessionId: unknown) => {
-    deps.onSessionSelected?.(typeof sessionId === 'string' ? sessionId : undefined)
+    deps.onSessionSelected?.(typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : undefined)
+  })
+  handle(IPC.dshSetVisibleSessions, (_event, sessionIds: unknown) => {
+    if (!Array.isArray(sessionIds)) throw new Error('Visible session ids must be an array')
+    if (sessionIds.length > 16) throw new Error('Too many visible session ids')
+    const cleaned: string[] = []
+    const seen = new Set<string>()
+    for (const item of sessionIds) {
+      if (typeof item !== 'string') continue
+      const trimmed = item.trim()
+      if (!trimmed || trimmed.length > 256 || seen.has(trimmed)) continue
+      seen.add(trimmed)
+      cleaned.push(trimmed)
+    }
+    deps.onVisibleSessionsChanged?.(cleaned)
   })
 
   handle(IPC.surfaceState, () => ({ surface: deps.theme.surface(), view: deps.dshSurface.state() }))
@@ -1149,6 +1180,97 @@ export function registerIpc(deps: IpcDependencies): () => void {
   handle(IPC.gitPush, () => runGit(() => deps.git.push()))
   handle(IPC.gitPull, () => runGit(() => deps.git.pull()))
   handle(IPC.gitFetch, () => runGit(() => deps.git.fetch()))
+  const resolveSessionCheckpointCwd = (sessionId: string | undefined): string | undefined => {
+    if (!sessionId || !deps.sessionWorktrees) return undefined
+    const worktreePath = deps.sessionWorktrees.get(sessionId)?.worktreePath
+    return worktreePath && deps.sessionWorktrees.ownsRoot(worktreePath) ? worktreePath : undefined
+  }
+  handle(IPC.gitCheckpointCreate, (_event, sessionId, label) => runGit(() => {
+    const id = asString(sessionId, 'Session id', 128)
+    return deps.git.createCheckpoint(
+      id,
+      asOptionalTrimmedString(label, 'Checkpoint label', 256),
+      resolveSessionCheckpointCwd(id),
+    )
+  }))
+  handle(IPC.gitCheckpointList, (_event, sessionId) => runGit(() => {
+    const id = asOptionalString(sessionId, 'Session id', 128)
+    return deps.git.listCheckpoints(id, resolveSessionCheckpointCwd(id))
+  }))
+  handle(IPC.gitCheckpointRestore, (_event, input) => runGit(() => {
+    const parsed = asRestoreCheckpointInput(input)
+    const cwdOverride = resolveSessionCheckpointCwd(parsed.sessionId)
+    return deps.git.restoreCheckpoint({
+      ...parsed,
+      ...(cwdOverride === undefined ? {} : { cwdOverride }),
+    })
+  }))
+  handle(IPC.gitCheckpointDelete, (_event, sessionId, checkpointId) => runGit(() => {
+    const id = asString(sessionId, 'Session id', 128)
+    return deps.git.deleteCheckpoint(
+      id,
+      asString(checkpointId, 'Checkpoint id', 128),
+      resolveSessionCheckpointCwd(id),
+    )
+  }))
+  handle(IPC.gitCheckpointDiff, (_event, checkpointId, sessionId) => runGit(() => {
+    const id = asOptionalString(sessionId, 'Session id', 128)
+    return deps.git.diffCheckpoint(
+      asString(checkpointId, 'Checkpoint id', 128),
+      id,
+      resolveSessionCheckpointCwd(id),
+    )
+  }))
+  handle(IPC.gitWorktreeCreate, (_event, sessionId, label) => runGit(async () => {
+    if (!deps.sessionWorktrees) throw new Error('Session worktrees are unavailable.')
+    const repoPath = deps.projectWorkspace.state().root
+    return await deps.sessionWorktrees.create(
+      repoPath,
+      asString(sessionId, 'Session id', 128),
+      asOptionalTrimmedString(label, 'Worktree label', 160),
+    )
+  }))
+  handle(IPC.gitWorktreeList, () => runGit(async () => {
+    if (!deps.sessionWorktrees) return []
+    const repoPath = deps.projectWorkspace.state().root
+    return await deps.sessionWorktrees.list(repoPath)
+  }))
+  handle(IPC.gitWorktreeGet, (_event, sessionId) => runGit(async () => {
+    if (!deps.sessionWorktrees) return null
+    return deps.sessionWorktrees.get(asString(sessionId, 'Session id', 128)) ?? null
+  }))
+  handle(IPC.gitWorktreeStatus, (_event, sessionId) => runGit(async () => {
+    if (!deps.sessionWorktrees) throw new Error('Session worktrees are unavailable.')
+    return await deps.sessionWorktrees.status(asString(sessionId, 'Session id', 128))
+  }))
+  handle(IPC.gitWorktreeApply, (_event, sessionId, options) => runGit(async () => {
+    if (!deps.sessionWorktrees) throw new Error('Session worktrees are unavailable.')
+    const result = await deps.sessionWorktrees.applyToBase(
+      asString(sessionId, 'Session id', 128),
+      asWorktreeApplyOptions(options),
+    )
+    void deps.git.refresh().catch(() => undefined)
+    return result
+  }))
+  handle(IPC.gitWorktreeRemove, (_event, sessionId, options) => runGit(async () => {
+    if (!deps.sessionWorktrees) throw new Error('Session worktrees are unavailable.')
+    const id = asString(sessionId, 'Session id', 128)
+    const result = await deps.sessionWorktrees.remove(id, asWorktreeRemoveOptions(options))
+    if (result.removed) deps.engineRouter.clearSessionWorkspaceBinding(id)
+    return result
+  }))
+  handle(IPC.gitPrStatus, (_event, remote) => runGit(async () => {
+    if (!deps.prService) throw new Error('Pull request service is unavailable.')
+    return await deps.prService.status(asOptionalTrimmedString(remote, 'Remote name', 128))
+  }))
+  handle(IPC.gitCreatePr, (_event, request) => runGit(async () => {
+    if (!deps.prService) throw new Error('Pull request service is unavailable.')
+    return await deps.prService.createPr(asCreatePrRequest(request))
+  }))
+  handle(IPC.gitShip, (_event, request) => runGit(async () => {
+    if (!deps.prService) throw new Error('Ship service is unavailable.')
+    return await deps.prService.ship(asShipRequest(request))
+  }))
 
   handle(IPC.qaState, () => deps.qa.state())
   handle(IPC.qaRun, (_event, value) => deps.qa.run(asQaSuite(value)))
@@ -1205,6 +1327,126 @@ function asString(value: unknown, label: string, maxLength: number): string {
   if (!value.trim()) throw new Error(`${label} cannot be empty`)
   if (value.length > maxLength) throw new Error(`${label} exceeds ${maxLength.toLocaleString()} characters`)
   return value
+}
+
+function asOptionalString(value: unknown, label: string, maxLength: number): string | undefined {
+  if (value === undefined || value === null) return undefined
+  return asString(value, label, maxLength)
+}
+
+function asOptionalTrimmedString(value: unknown, label: string, maxLength: number): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') throw new Error(`${label} must be a string`)
+  if (value.length > maxLength) throw new Error(`${label} exceeds ${maxLength.toLocaleString()} characters`)
+  const trimmed = value.trim()
+  return trimmed ? trimmed : undefined
+}
+
+function asBoundedText(value: unknown, label: string, maxLength: number): string {
+  if (typeof value !== 'string') throw new Error(`${label} must be a string`)
+  if (value.length > maxLength) throw new Error(`${label} exceeds ${maxLength.toLocaleString()} characters`)
+  return value
+}
+
+function asOptionalBoolean(value: unknown, label: string): boolean | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'boolean') throw new Error(`${label} must be a boolean`)
+  return value
+}
+
+function asRestoreCheckpointInput(value: unknown): {
+  sessionId: string
+  checkpointId: string
+  createBackup?: boolean
+  allowBranchMismatch?: boolean
+} {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Checkpoint restore input must be an object')
+  }
+  const raw = value as Record<string, unknown>
+  const createBackup = asOptionalBoolean(raw.createBackup, 'createBackup')
+  const allowBranchMismatch = asOptionalBoolean(raw.allowBranchMismatch, 'allowBranchMismatch')
+  return {
+    sessionId: asString(raw.sessionId, 'Session id', 128),
+    checkpointId: asString(raw.checkpointId, 'Checkpoint id', 128),
+    ...(createBackup === undefined ? {} : { createBackup }),
+    ...(allowBranchMismatch === undefined ? {} : { allowBranchMismatch }),
+  }
+}
+
+function asWorktreeApplyOptions(value: unknown): SessionWorktreeApplyOptions {
+  if (value === undefined || value === null) return {}
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Worktree apply options must be an object')
+  }
+  const raw = value as Record<string, unknown>
+  const autoCommitDirty = asOptionalBoolean(raw.autoCommitDirty, 'autoCommitDirty')
+  const commitMessage = asOptionalTrimmedString(raw.commitMessage, 'Commit message', 512)
+  return {
+    ...(autoCommitDirty === undefined ? {} : { autoCommitDirty }),
+    ...(commitMessage === undefined ? {} : { commitMessage }),
+  }
+}
+
+function asWorktreeRemoveOptions(value: unknown): SessionWorktreeRemoveOptions {
+  if (value === undefined || value === null) return {}
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Worktree remove options must be an object')
+  }
+  const raw = value as Record<string, unknown>
+  const force = asOptionalBoolean(raw.force, 'force')
+  const deleteBranch = asOptionalBoolean(raw.deleteBranch, 'deleteBranch')
+  return {
+    ...(force === undefined ? {} : { force }),
+    ...(deleteBranch === undefined ? {} : { deleteBranch }),
+  }
+}
+
+function asCreatePrRequest(value: unknown): GitCreatePrRequest {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Pull request payload must be an object')
+  }
+  const raw = value as Record<string, unknown>
+  const baseBranch = asOptionalTrimmedString(raw.baseBranch, 'Base branch', 256)
+  const headBranch = asOptionalTrimmedString(raw.headBranch, 'Head branch', 256)
+  const draft = asOptionalBoolean(raw.draft, 'draft')
+  const remote = asOptionalTrimmedString(raw.remote, 'Remote name', 128)
+  return {
+    title: asString(raw.title, 'PR title', 256),
+    body: asBoundedText(raw.body, 'PR body', 65_536),
+    ...(baseBranch === undefined ? {} : { baseBranch }),
+    ...(headBranch === undefined ? {} : { headBranch }),
+    ...(draft === undefined ? {} : { draft }),
+    ...(remote === undefined ? {} : { remote }),
+  }
+}
+
+function asShipRequest(value: unknown): GitShipRequest {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Ship payload must be an object')
+  }
+  const raw = value as Record<string, unknown>
+  if (typeof raw.push !== 'boolean') throw new Error('push must be a boolean')
+  if (typeof raw.openPr !== 'boolean') throw new Error('openPr must be a boolean')
+  const stageAll = asOptionalBoolean(raw.stageAll, 'stageAll')
+  const prTitle = asOptionalTrimmedString(raw.prTitle, 'PR title', 256)
+  const prBody = raw.prBody === undefined || raw.prBody === null
+    ? undefined
+    : asBoundedText(raw.prBody, 'PR body', 65_536)
+  const baseBranch = asOptionalTrimmedString(raw.baseBranch, 'Base branch', 256)
+  const draftPr = asOptionalBoolean(raw.draftPr, 'draftPr')
+  const remote = asOptionalTrimmedString(raw.remote, 'Remote name', 128)
+  return {
+    commitMessage: asBoundedText(raw.commitMessage, 'Commit message', 4_096),
+    push: raw.push,
+    openPr: raw.openPr,
+    ...(stageAll === undefined ? {} : { stageAll }),
+    ...(prTitle === undefined ? {} : { prTitle }),
+    ...(prBody === undefined ? {} : { prBody }),
+    ...(baseBranch === undefined ? {} : { baseBranch }),
+    ...(draftPr === undefined ? {} : { draftPr }),
+    ...(remote === undefined ? {} : { remote }),
+  }
 }
 
 function isUsageScope(value: unknown): value is UsageScope {

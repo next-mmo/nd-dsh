@@ -39,6 +39,7 @@ import {
   launcherCommandGroups,
   type LauncherCommandIcon,
   type LauncherCommandItem,
+  type ProjectScriptCommand,
 } from '../lib/command-registry'
 import {
   CommandDialog,
@@ -80,6 +81,9 @@ interface Props {
   onCreateTask(text: string): void | Promise<void>
   onQuickNote(text: string): void | Promise<void>
   onAskAgent(text: string): void | Promise<void>
+  /** Detected workspace project scripts runnable from Quick Launcher. */
+  projectScripts?: readonly ProjectScriptCommand[] | undefined
+  onRunProjectScript?(script: ProjectScriptCommand): void | Promise<void>
   onCaptureScreen(): void | Promise<void>
   onOpenCaptureTools(): void | Promise<void>
   onCaptureClipboard(): void | Promise<void>
@@ -265,6 +269,8 @@ export function QuickLauncher({
   onCreateTask,
   onQuickNote,
   onAskAgent,
+  projectScripts = [],
+  onRunProjectScript,
   onCaptureScreen,
   onOpenCaptureTools,
   onCaptureClipboard,
@@ -293,6 +299,7 @@ export function QuickLauncher({
     extensionCommands,
     ...(onOpenLiveItem && live ? { liveItems: live.items } : {}),
     ...(onOpenWorkspace && live ? { workspaces: live.workspace } : {}),
+    ...(projectScripts.length > 0 ? { projectScripts } : {}),
     actions: {
       selectContext: (id) => onSelectContext?.(id),
       openLiveItem: (liveItem) => onOpenLiveItem?.(liveItem),
@@ -309,6 +316,7 @@ export function QuickLauncher({
       captureClipboard: onCaptureClipboard,
       captureUrl: onCaptureUrl,
       runExtension: (command, typed) => onRunExtensionCommand?.(command, typed),
+      ...(onRunProjectScript ? { runProjectScript: onRunProjectScript } : {}),
     },
   })
   const groups = launcherCommandGroups(commands)

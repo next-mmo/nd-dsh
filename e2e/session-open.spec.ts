@@ -114,7 +114,7 @@ test('Home chat Open selects the bound session in the Agent workbench', async ()
   await expect(openChat).toBeEnabled()
   await openChat.click()
 
-  await expect(page.getByPlaceholder('Ask the agent to work here — @ files/browser targets, / skills')).toBeVisible()
+  await expect(page.getByPlaceholder('Ask anything, create, research, or coordinate daily work — / skills, @ context')).toBeVisible()
   await showSessionSidebar()
   await expect(page.getByRole('button', { name: 'E2E home chat' })).toHaveCount(1)
   expect(rendererErrors).toEqual([])
@@ -133,7 +133,7 @@ test('Agent preset New session opens the created session', async () => {
   const created = await waitForSession((row) => !before.has(row.sessionId), 'the preset-created session in session.list')
   expect(created.blank).toBe(true)
 
-  await expect(page.getByPlaceholder('Ask the agent to work here — @ files/browser targets, / skills')).toBeVisible()
+  await expect(page.getByPlaceholder('Ask anything, create, research, or coordinate daily work — / skills, @ context')).toBeVisible()
   // Only the new session is selected; the still-blank home thread from the
   // previous test must have left the sidebar with it.
   await showSessionSidebar()

@@ -251,16 +251,12 @@ test('the Mini Browser chrome stays alive and opens real ND browser tabs', async
   const redocked = page.frames().find((candidate) => candidate.url() === urlBefore)
   await expect.poll(async () => (await redocked!.locator('#tabs > li:not(.empty)').count())).toBe(startedRows + 2)
 
-  // Closing from the chrome auto-hides + surfaces the browser pane each time;
-  // the last open row drops back to the pre-test count.
+  // Closing tabs from the chrome keeps the tab-manager dialog open while
+  // dropping the live row count back to the pre-test count; closing the dialog
+  // afterwards backgrounds the keep-alive chrome onto its header tab.
   for (let index = startedRows + 2; index > startedRows; index -= 1) {
-    if (await dialog.isHidden()) {
-      await headerTab.click()
-      await expect(dialog).toBeVisible()
-    }
     const current = page.frames().find((candidate) => candidate.url() === urlBefore)
     await current!.getByRole('button', { name: /Close tab/ }).first().click()
-    await expect(dialog).toBeHidden()
     await expect
       .poll(async () => (await page.frames().find((candidate) => candidate.url() === urlBefore)!.locator('#tabs > li:not(.empty)').count()))
       .toBe(index - 1)

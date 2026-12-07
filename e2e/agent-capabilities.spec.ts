@@ -23,7 +23,7 @@ test('plugin catalog settings expose search, installed, built-in, and all seven 
   await page.getByRole('navigation', { name: 'ND-DSH navigation' }).getByTitle('Settings').click()
   await page.getByRole('tablist', { name: 'Settings sections' }).getByRole('tab', { name: 'Plugins', exact: true }).click()
 
-  await expect(page.getByRole('heading', { name: 'Plugins', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Plugins', exact: true, level: 1 })).toBeVisible()
   await expect(page.getByLabel('Search plugins')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Installed', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Built-in', exact: true })).toBeVisible()

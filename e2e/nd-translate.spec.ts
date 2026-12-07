@@ -28,15 +28,20 @@ test('ND Translate installs on demand and respects activation', async () => {
   await launched.page.evaluate(() => (globalThis as NdWindow).ndDsh.ndExtensions.setActivation('nd.translate', { kind: 'personal' }, true))
 })
 
-test('translator opens with three providers and handles input changes', async () => {
+test('translator opens with browser and configured LLM providers and handles input changes', async () => {
   await launched.page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K')
   const launcher = launched.page.getByRole('dialog', { name: 'ND Quick Launcher' })
   await launcher.getByPlaceholder('Search ND or type something to capture…').fill('Translate')
   await launcher.getByText('ND Translate', { exact: true }).click()
   const dialog = launched.page.getByRole('dialog').filter({ has: launched.page.getByLabel('Provider') })
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByLabel('Provider')).toHaveValue('google')
-  await expect(dialog.getByLabel('Provider').locator('option')).toHaveCount(3)
+  const providerSelect = dialog.getByLabel('Provider')
+  await expect(providerSelect).toHaveValue('google')
+  // Three built-in browser providers plus the seeded E2E LLM provider option.
+  await expect(providerSelect.locator('option')).toHaveCount(4)
+  for (const value of ['google', 'chatgpt', 'gemini', 'llm:e2e-openai-compatible']) {
+    await expect(providerSelect.locator(`option[value="${value}"]`)).toHaveCount(1)
+  }
   await expect(dialog.getByRole('button', { name: 'Translate', exact: true })).toBeDisabled()
   await dialog.getByLabel('Original text').fill('Hello')
   await expect(dialog.getByRole('button', { name: 'Translate', exact: true })).toBeEnabled()

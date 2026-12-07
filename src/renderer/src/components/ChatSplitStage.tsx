@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import { groupEntries } from '../../../shared/chat-grouping'
+import { shortWorktreeBranchLabel } from '../../../shared/session-worktree'
 import type { ThreadEntry } from '../lib/types'
 import {
   MAX_SPLIT_PANES,
@@ -11,7 +12,7 @@ import {
 } from '../lib/chat-split'
 import { MarkdownLite } from './MarkdownLite'
 import { ChatAvatar } from './ChatAvatar'
-import { ArrowUpIcon, CloseIcon, ExternalIcon, PlusIcon, SearchIcon, StopIcon } from './Icons'
+import { ArrowUpIcon, CloseIcon, ExternalIcon, GitIcon, PlusIcon, SearchIcon, StopIcon } from './Icons'
 import { Button } from './ui/button'
 import { cn } from '../lib/utils'
 
@@ -32,6 +33,8 @@ export interface ChatSplitStageProps {
   onStopSession(sessionId: string): Promise<void>
   onOpenFile?(path: string): void
   onOpenLink?(url: string): void
+  /** Optional map of sessionId -> active Git worktree branch name for per-pane badges. */
+  worktreeBranches?: Readonly<Record<string, string>>
 }
 
 const STATE_LABEL: Record<SplitChatCandidate['state'], string> = {
@@ -65,6 +68,7 @@ export function ChatSplitStage({
   onStopSession,
   onOpenFile,
   onOpenLink,
+  worktreeBranches,
 }: ChatSplitStageProps) {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerQuery, setPickerQuery] = useState('')
@@ -226,6 +230,7 @@ export function ChatSplitStage({
             const isNeedsYou = meta?.state === 'needs-you'
             const isFocused = focusedSessionId === pane.sessionId
             const paneState: SplitChatCandidate['state'] = isNeedsYou ? 'needs-you' : isBusy ? 'working' : (meta?.state ?? 'ready')
+            const worktreeBranch = worktreeBranches?.[pane.sessionId]
 
             return (
               <SplitChatPane
@@ -249,6 +254,7 @@ export function ChatSplitStage({
                 onDragOver={(event) => handleDragOver(index, event)}
                 onDrop={(event) => handleDrop(index, event)}
                 onDragEnd={handleDragEnd}
+                {...(worktreeBranch ? { worktreeBranch } : {})}
                 {...(onOpenFile ? { onOpenFile } : {})}
                 {...(onOpenLink ? { onOpenLink } : {})}
               />
@@ -280,6 +286,7 @@ function SplitChatPane({
   onDragOver,
   onDrop,
   onDragEnd,
+  worktreeBranch,
   onOpenFile,
   onOpenLink,
 }: {
@@ -302,6 +309,7 @@ function SplitChatPane({
   onDragOver(event: DragEvent<HTMLElement>): void
   onDrop(event: DragEvent<HTMLElement>): void
   onDragEnd(): void
+  worktreeBranch?: string
   onOpenFile?(path: string): void
   onOpenLink?(url: string): void
 }) {
@@ -377,6 +385,15 @@ function SplitChatPane({
           <span className="hidden shrink-0 rounded border border-border-soft bg-surface-1 px-1 py-px text-[9px] text-faint md:inline">
             {engineLabel}
           </span>
+          {worktreeBranch ? (
+            <span
+              className="hidden max-w-[130px] shrink-0 items-center gap-0.5 rounded border border-primary/30 bg-primary/[0.08] px-1 py-px font-mono text-[9px] text-primary sm:inline-flex"
+              title={`Isolated worktree branch: ${worktreeBranch}`}
+            >
+              <GitIcon className="size-2.5 shrink-0" />
+              <span className="truncate">{shortWorktreeBranchLabel(worktreeBranch)}</span>
+            </span>
+          ) : null}
           {state === 'needs-you' ? (
             <span className="shrink-0 rounded-full border border-warning/35 bg-warning/15 px-1.5 py-px text-[9px] font-bold text-warning">
               Needs you

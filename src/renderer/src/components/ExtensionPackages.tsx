@@ -2184,8 +2184,16 @@ export function ExtensionViewDialog({
   // backgrounds the view without unmounting its iframe.
   const webViewDockKey = isWebView && currentData ? extensionViewKey(currentData) : null
   const liveStatus = useExtensionViewLiveStatus(target)
+  const dockedSlotRef = useRef<HTMLDivElement | null>(null)
   const dockWebViewSlot = useCallback((el: HTMLDivElement | null) => {
-    if (webViewDockKey) dockKeepAliveView(webViewDockKey, el)
+    if (el) {
+      dockedSlotRef.current = el
+      if (webViewDockKey) dockKeepAliveView(webViewDockKey, el)
+      return
+    }
+    const previousSlot = dockedSlotRef.current
+    dockedSlotRef.current = null
+    if (webViewDockKey) dockKeepAliveView(webViewDockKey, null, previousSlot)
   }, [webViewDockKey])
   const keepAliveViews = useExtensionKeepAlive().views
   useEffect(() => {
@@ -2897,7 +2905,11 @@ export function ExtensionViewDialog({
     <Dialog open={target !== null} onOpenChange={(open) => { if (!open) closeDialog() }}>
       <DialogContent
         className={cn(
-          "border-border-strong bg-surface-1",
+          // Embedded cross-origin extension iframes (nd-extension-ui://) run in
+          // an OOPIF whose hit-test geometry desyncs during DialogContent's
+          // 200ms zoom-in-95 keyframe animation, swallowing immediate clicks on
+          // open and keep-alive re-dock. Render at final 1:1 geometry directly.
+          "border-border-strong bg-surface-1 animate-none duration-0 data-[state=open]:animate-none data-[state=closed]:animate-none",
           !expanded && "max-h-[90vh]",
           expanded && isWebView ? "grid-rows-[auto_minmax(0,1fr)] overflow-hidden" : "overflow-y-auto",
           !expanded && (isDetail || isTranslate || isWebView ? "max-w-3xl sm:max-w-4xl" : "max-w-xl"),
@@ -2913,6 +2925,7 @@ export function ExtensionViewDialog({
           maxHeight: 'none',
           transform: 'none',
           translate: 'none',
+          animation: 'none',
         } : {
           top: headerInset + 12,
           // Keep the horizontal centering the dialog utilities ask for, but
@@ -2920,6 +2933,7 @@ export function ExtensionViewDialog({
           // would slide its header row underneath it.
           translate: '-50% 0',
           transform: 'none',
+          animation: 'none',
           maxHeight: `calc(100dvh - ${headerInset + 24}px)`,
         }}
       >

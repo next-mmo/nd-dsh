@@ -33,6 +33,21 @@ class TestHarness {
     this.counter += 1
     return `session-${this.counter}`
   }
+  async gatewayRpc(method: string): Promise<{ ok: true; value: unknown }> {
+    if (method === 'session.create') {
+      return { ok: true, value: { sessionId: await this.createSession() } }
+    }
+    if (method === 'session.cancel') {
+      return { ok: true, value: { sessionId: '' } }
+    }
+    if (method === 'session.models') {
+      return { ok: true, value: { groups: [] } }
+    }
+    if (method === 'session.list') {
+      return { ok: true, value: { items: [] } }
+    }
+    throw new Error(`Unexpected gateway method: ${method}`)
+  }
   async run(prompt: string, options?: { sessionId?: string }): Promise<{ sessionId: string }> {
     this.prompts.push({ prompt, ...(options?.sessionId ? { sessionId: options.sessionId } : {}) })
     return { sessionId: options?.sessionId ?? 'session' }

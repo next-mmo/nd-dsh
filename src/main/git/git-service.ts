@@ -93,11 +93,12 @@ export class GitService {
     return await this.refresh()
   }
 
-  async createCheckpoint(sessionId: string, label?: string): Promise<GitCheckpointRecord> {
+  async createCheckpoint(sessionId: string, label?: string, cwdOverride?: string): Promise<GitCheckpointRecord> {
+    this.assertCheckpointSegment(sessionId, 'sessionId')
     const context = this.captureWorkspaceContext()
-    const repoRoot = await this.requireRepoRoot(context)
+    const repoRoot = cwdOverride ?? await this.requireRepoRoot(context)
     return await this.runExclusive(async () => {
-      this.assertWorkspaceContext(context)
+      if (!cwdOverride) this.assertWorkspaceContext(context)
       return await this.core.request<GitCheckpointRecord>('git.checkpoint.create', {
         cwd: repoRoot,
         sessionId,
@@ -106,10 +107,11 @@ export class GitService {
     })
   }
 
-  async listCheckpoints(sessionId?: string): Promise<GitCheckpointRecord[]> {
+  async listCheckpoints(sessionId?: string, cwdOverride?: string): Promise<GitCheckpointRecord[]> {
+    if (sessionId !== undefined) this.assertCheckpointSegment(sessionId, 'sessionId')
     const context = this.captureWorkspaceContext()
-    const repoRoot = await this.requireRepoRoot(context)
-    this.assertWorkspaceContext(context)
+    const repoRoot = cwdOverride ?? await this.requireRepoRoot(context)
+    if (!cwdOverride) this.assertWorkspaceContext(context)
     return await this.core.request<GitCheckpointRecord[]>('git.checkpoint.list', {
       cwd: repoRoot,
       ...(sessionId !== undefined ? { sessionId } : {}),
@@ -121,11 +123,14 @@ export class GitService {
     checkpointId: string
     createBackup?: boolean
     allowBranchMismatch?: boolean
+    cwdOverride?: string
   }): Promise<GitCheckpointRestoreResult> {
+    this.assertCheckpointSegment(input.sessionId, 'sessionId')
+    this.assertCheckpointSegment(input.checkpointId, 'checkpointId')
     const context = this.captureWorkspaceContext()
-    const repoRoot = await this.requireRepoRoot(context)
+    const repoRoot = input.cwdOverride ?? await this.requireRepoRoot(context)
     const result = await this.runExclusive(async () => {
-      this.assertWorkspaceContext(context)
+      if (!input.cwdOverride) this.assertWorkspaceContext(context)
       return await this.core.request<GitCheckpointRestoreResult>('git.checkpoint.restore', {
         cwd: repoRoot,
         sessionId: input.sessionId,
@@ -134,21 +139,52 @@ export class GitService {
         ...(input.allowBranchMismatch !== undefined ? { allowBranchMismatch: input.allowBranchMismatch } : {}),
       }, 60_000)
     })
-    await this.refresh()
+    if (!input.cwdOverride) await this.refresh()
     return result
   }
 
-  async deleteCheckpoint(sessionId: string, checkpointId: string): Promise<boolean> {
+  async deleteCheckpoint(sessionId: string, checkpointId: string, cwdOverride?: string): Promise<boolean> {
+    this.assertCheckpointSegment(sessionId, 'sessionId')
+    this.assertCheckpointSegment(checkpointId, 'checkpointId')
     const context = this.captureWorkspaceContext()
-    const repoRoot = await this.requireRepoRoot(context)
+    const repoRoot = cwdOverride ?? await this.requireRepoRoot(context)
     return await this.runExclusive(async () => {
-      this.assertWorkspaceContext(context)
+      if (!cwdOverride) this.assertWorkspaceContext(context)
       return await this.core.request<boolean>('git.checkpoint.delete', {
         cwd: repoRoot,
         sessionId,
         checkpointId,
       }, 30_000)
     })
+  }
+
+  /**
+   * Return a unified diff between a recorded turn checkpoint snapshot and the
+   * current working tree without mutating HEAD or the index.
+   */
+  async diffCheckpoint(checkpointId: string, sessionId?: string, cwdOverride?: string): Promise<string> {
+    this.assertCheckpointSegment(checkpointId, 'checkpointId')
+    if (sessionId !== undefined) this.assertCheckpointSegment(sessionId, 'sessionId')
+    const context = this.captureWorkspaceContext()
+    const repoRoot = cwdOverride ?? await this.requireRepoRoot(context)
+    if (!cwdOverride) this.assertWorkspaceContext(context)
+    const records = await this.core.request<GitCheckpointRecord[]>('git.checkpoint.list', {
+      cwd: repoRoot,
+      ...(sessionId !== undefined ? { sessionId } : {}),
+    }, 30_000)
+    const record = records.find(
+      (item) => item.id === checkpointId && (sessionId === undefined || item.sessionId === sessionId),
+    )
+    if (!record) {
+      throw new GitError({ message: `Checkpoint '${checkpointId}' was not found.` })
+    }
+    this.assertCheckpointSegment(record.sessionId, 'sessionId')
+    this.assertCheckpointSegment(record.id, 'checkpointId')
+    const target = /^[0-9a-f]{40,64}$/i.test(record.worktreeTreeSha)
+      ? record.worktreeTreeSha
+      : `refs/nd-checkpoints/${record.sessionId}/${record.id}`
+    if (!cwdOverride) this.assertWorkspaceContext(context)
+    return (await this.cli.exec(repoRoot, ['diff', '--no-ext-diff', target, '--'])).stdout
   }
 
   async refresh(): Promise<GitStatusSnapshot> {
@@ -766,6 +802,20 @@ export class GitService {
   private assertRemoteName(name: string): void {
     if (!/^[\w.-]{1,128}$/.test(name) || name.startsWith('-')) {
       throw new GitError({ message: `'${name}' is not a valid Git remote name.` })
+    }
+  }
+
+  private assertCheckpointSegment(value: string, field: string): void {
+    if (
+      !value
+      || value.length > 128
+      || value.startsWith('-')
+      || value.startsWith('.')
+      || value.endsWith('.lock')
+      || value.includes('..')
+      || !/^[A-Za-z0-9._-]+$/.test(value)
+    ) {
+      throw new GitError({ message: `Invalid ${field}: '${value}'.` })
     }
   }
 

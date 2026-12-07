@@ -1011,7 +1011,7 @@ export class GeminiWebEngine {
     }
   }
 
-  private async submitPrompt(driver: PageDriver, prompt: string, signal: AbortSignal, progress: WebTurnProgress): Promise<void> {
+  private async submitPrompt(driver: PageDriver, prompt: string, signal: AbortSignal, progress: WebTurnProgress = new WebTurnProgress('cdp')): Promise<void> {
     assertTurnActive(signal)
     const source = JSON.stringify(prompt)
     const expected = composerKey(prompt)

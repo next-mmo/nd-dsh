@@ -33,6 +33,10 @@ export const CORE_RESTART_MAX_ATTEMPTS = 1
 export const CORE_RESTART_DELAY_MS = 100
 export const CORE_RESTART_STABLE_RESET_MS = 30_000
 
+const DEFAULT_HANDSHAKE_TIMEOUT_MS = 5_000
+const DEFAULT_CLOSE_GRACE_MS = 2_500
+const DEFAULT_CLOSE_KILL_WAIT_MS = 500
+
 export function coreRestartPolicy(attempts: number): { restart: boolean; delayMs?: number } {
   const normalized = Number.isFinite(attempts) ? Math.max(0, Math.floor(attempts)) : CORE_RESTART_MAX_ATTEMPTS
   return normalized < CORE_RESTART_MAX_ATTEMPTS
@@ -68,6 +72,10 @@ export interface CoreRequestOptions {
 
 export interface CoreClientOptions {
   binaryPath?: string
+  spawnProcess?: typeof spawn
+  handshakeTimeoutMs?: number
+  closeGraceMs?: number
+  closeKillWaitMs?: number
   maxPendingRequests?: number
   maxOutstandingRequestBytes?: number
   maxQueuedRequestBytes?: number
@@ -90,6 +98,7 @@ export class CoreClient {
   private healthValue: NdCoreHealth | undefined
   private closing = false
   private restartAttempts = 0
+  private restartTimer: ReturnType<typeof setTimeout> | undefined
   private restartResetTimer: ReturnType<typeof setTimeout> | undefined
   private unavailableReason: string | undefined
   private generation = 0
@@ -171,6 +180,8 @@ export class CoreClient {
 
   async close(): Promise<void> {
     this.closing = true
+    if (this.restartTimer) clearTimeout(this.restartTimer)
+    this.restartTimer = undefined
     if (this.restartResetTimer) clearTimeout(this.restartResetTimer)
     this.restartResetTimer = undefined
     this.healthValue = undefined
@@ -178,33 +189,51 @@ export class CoreClient {
     this.child = undefined
     this.queuedRequestBytes = 0
     this.resetFrameReader()
-    if (!child) return
+    if (!child) {
+      this.rejectPending(new Error('ND Core is shutting down.'))
+      return
+    }
 
-    child.stdin.end()
+    const graceMs = Math.max(0, this.options.closeGraceMs ?? DEFAULT_CLOSE_GRACE_MS)
+    const killWaitMs = Math.max(0, this.options.closeKillWaitMs ?? DEFAULT_CLOSE_KILL_WAIT_MS)
+    try { child.stdin.end() } catch { /* already closed */ }
     await new Promise<void>((resolve) => {
       if (child.exitCode !== null || child.signalCode !== null) {
         resolve()
         return
       }
-      const timer = setTimeout(() => {
+      let settled = false
+      let killTimer: ReturnType<typeof setTimeout> | undefined
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(graceTimer)
+        if (killTimer) clearTimeout(killTimer)
+        child.off('exit', finish)
+        resolve()
+      }
+      child.once('exit', finish)
+      const graceTimer = setTimeout(() => {
         try { child.kill() } catch { /* already exited */ }
-        resolve()
-      }, 750)
-      child.once('exit', () => {
-        clearTimeout(timer)
-        resolve()
-      })
+        if (child.exitCode !== null || child.signalCode !== null || killWaitMs === 0) {
+          finish()
+          return
+        }
+        killTimer = setTimeout(finish, killWaitMs)
+      }, graceMs)
     })
     this.rejectPending(new Error('ND Core is shutting down.'))
   }
 
   private async spawnAndHandshake(): Promise<NdCoreHealth> {
     this.closing = false
+    if (this.restartTimer) clearTimeout(this.restartTimer)
+    this.restartTimer = undefined
     const binary = assertNdCoreBinary(this.options.binaryPath)
     const generation = ++this.generation
     this.options.log?.('[nd-core] launch ' + binary)
 
-    const child = spawn(binary, [], {
+    const child = (this.options.spawnProcess ?? spawn)(binary, [], {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       env: {
@@ -217,10 +246,11 @@ export class CoreClient {
         TMP: process.env.TMP,
         RUST_BACKTRACE: process.env.RUST_BACKTRACE ?? '1',
       },
-    })
+    }) as ChildProcessWithoutNullStreams
     this.child = child
     this.resetFrameReader()
 
+    child.stdin.on('error', () => { /* Broken pipe is handled via write callbacks and child exit. */ })
     child.stdout.on('data', (chunk: Buffer) => this.handleStdout(generation, chunk))
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', (chunk: string) => {
@@ -233,12 +263,29 @@ export class CoreClient {
     })
     child.once('exit', (code, signal) => this.handleExit(generation, code, signal))
 
-    const health = await this.sendRequest<NdCoreHealth>('core.health', {}, 5_000)
-    if (health.protocolVersion !== ND_CORE_PROTOCOL_VERSION) {
-      try { child.kill() } catch { /* best effort */ }
-      throw new Error(
-        'ND Core protocol mismatch: desktop=' + ND_CORE_PROTOCOL_VERSION + ', core=' + health.protocolVersion + '.',
+    let health: NdCoreHealth
+    try {
+      health = await this.sendRequest<NdCoreHealth>(
+        'core.health',
+        {},
+        this.options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS,
       )
+      if (health.protocolVersion !== ND_CORE_PROTOCOL_VERSION) {
+        throw new Error(
+          'ND Core protocol mismatch: desktop=' + ND_CORE_PROTOCOL_VERSION + ', core=' + health.protocolVersion + '.',
+        )
+      }
+    } catch (error) {
+      if (this.child === child) {
+        this.generation += 1
+        this.child = undefined
+        this.healthValue = undefined
+        this.queuedRequestBytes = 0
+        this.resetFrameReader()
+        this.rejectPending(error instanceof Error ? error : new Error(String(error)))
+        try { child.kill() } catch { /* best effort */ }
+      }
+      throw error
     }
     this.healthValue = health
     if (this.restartAttempts > 0) this.armStableRestartReset(generation, child)
@@ -469,7 +516,9 @@ export class CoreClient {
     }
     this.restartAttempts += 1
     this.options.log?.('[nd-core] unexpected exit; attempting one automatic restart.')
-    setTimeout(() => {
+    if (this.restartTimer) clearTimeout(this.restartTimer)
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = undefined
       if (this.closing) return
       void this.start().catch((error) => {
         const message = error instanceof Error ? error.message : String(error)

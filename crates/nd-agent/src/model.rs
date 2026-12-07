@@ -25,9 +25,13 @@ fn shared_runtime() -> &'static tokio::runtime::Runtime {
 
 fn shared_client() -> &'static Client {
     CLIENT.get_or_init(|| {
+        // Do not set a client-wide total `.timeout(...)` here: in `reqwest`,
+        // `.timeout()` caps total request + body-stream duration, which would
+        // abort actively streaming turns and make `StreamGuard`'s idle and
+        // max-lifetime limits unreachable. `complete_async()` enforces both
+        // connect-to-first-byte and streaming timeouts via `StreamGuard`.
         Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(180))
             .pool_idle_timeout(Duration::from_secs(90))
             .pool_max_idle_per_host(10)
             .build()
@@ -368,6 +372,13 @@ async fn complete_async(
                 let mut done = false;
                 let mut stream_failure: Option<anyhow::Error> = None;
                 while !done {
+                    if cancel.load(Ordering::SeqCst) {
+                        bail!("ND agent turn canceled");
+                    }
+                    if let Err(error) = stream_guard.check_timeouts() {
+                        stream_failure = Some(error);
+                        break;
+                    }
                     let next = loop {
                         tokio::select! {
                             value = stream.next() => break Ok(value),
@@ -940,6 +951,106 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().starts_with("model_stream_idle_timeout:"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn active_stream_succeeds_past_idle_timeout_when_chunks_keep_arriving() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut buffer = [0_u8; 4096];
+            let _ = socket.read(&mut buffer);
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            socket.flush().unwrap();
+            for part in ["a ", "b ", "c ", "d"] {
+                thread::sleep(Duration::from_millis(60));
+                let frame = format!(
+                    "data: {}\n\n",
+                    json!({ "choices": [{ "delta": { "content": part } }] })
+                );
+                socket.write_all(frame.as_bytes()).unwrap();
+                socket.flush().unwrap();
+            }
+            socket.write_all(b"data: [DONE]\n\n").unwrap();
+            socket.flush().unwrap();
+        });
+        let route = ModelRoute {
+            provider: "test".to_owned(),
+            model: "test-model".to_owned(),
+            base_url: format!("http://{address}"),
+            api_key: String::new(),
+            format: "openai-completions".to_owned(),
+            headers: BTreeMap::new(),
+            max_request_bytes: None,
+        };
+        let mut chunks = Vec::new();
+        let turn = complete_with_guard_limits(
+            &route,
+            &[Message::text("user", "stream slowly")],
+            Arc::new(AtomicBool::new(false)),
+            Duration::from_millis(180),
+            Some(Duration::from_secs(5)),
+            |chunk| chunks.push(chunk.to_owned()),
+        )
+        .unwrap();
+        assert_eq!(turn.text, "a b c d");
+        assert_eq!(chunks, ["a ", "b ", "c ", "d"]);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn aborts_active_stream_when_max_lifetime_is_exceeded() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let attempts_server = Arc::clone(&attempts);
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            attempts_server.fetch_add(1, Ordering::SeqCst);
+            let mut buffer = [0_u8; 4096];
+            let _ = socket.read(&mut buffer);
+            let _ = write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+            );
+            let _ = socket.flush();
+            for index in 0..30 {
+                let frame = format!(
+                    "data: {}\n\n",
+                    json!({ "choices": [{ "delta": { "content": format!("t{index} ") } }] })
+                );
+                if socket.write_all(frame.as_bytes()).is_err() || socket.flush().is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(35));
+            }
+        });
+        let route = ModelRoute {
+            provider: "test".to_owned(),
+            model: "test-model".to_owned(),
+            base_url: format!("http://{address}"),
+            api_key: String::new(),
+            format: "openai-completions".to_owned(),
+            headers: BTreeMap::new(),
+            max_request_bytes: None,
+        };
+        let error = complete_with_guard_limits(
+            &route,
+            &[Message::text("user", "endless")],
+            Arc::new(AtomicBool::new(false)),
+            Duration::from_secs(5),
+            Some(Duration::from_millis(160)),
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(error.to_string().starts_with("model_stream_max_lifetime:"));
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
         server.join().unwrap();
     }
 }

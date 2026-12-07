@@ -490,9 +490,10 @@ async function trashPath(path) {
 
 function namesForPath(path) {
   if (!state.result) return null
-  const prefix = state.result.root.replace(/[/\\]+$/, '')
-  if (!path.startsWith(`${prefix}/`)) return null
-  return path.slice(prefix.length + 1).split('/')
+  const normalizedPath = String(path).replace(/\\/g, '/')
+  const prefix = String(state.result.root).replace(/\\/g, '/').replace(/\/+$/, '')
+  if (!normalizedPath.startsWith(`${prefix}/`)) return null
+  return normalizedPath.slice(prefix.length + 1).split('/')
 }
 
 // --- controls -----------------------------------------------------------------

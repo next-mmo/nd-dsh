@@ -45,7 +45,7 @@ for (const [name, markup] of [
   test(`detects and sends through the ${name} composer in ND's built-in browser`, async () => {
     const server = createServer((_request, response) => {
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-      response.end(`<!doctype html><main><form>${markup}<button type="submit" disabled>Send</button></form></main>
+      response.end(`<!doctype html><style>[contenteditable], textarea { display: block; min-width: 240px; min-height: 24px; }</style><main><form>${markup}<button type="submit" disabled>Send</button></form></main>
         <script>
           const form = document.querySelector('form');
           const editor = form.querySelector('textarea, [contenteditable]');
@@ -53,6 +53,9 @@ for (const [name, markup] of [
           form.addEventListener('submit', event => {
             event.preventDefault();
             document.body.dataset.sent = editor.value ?? editor.textContent;
+            if ('value' in editor) editor.value = '';
+            else editor.textContent = '';
+            form.querySelector('button').disabled = true;
           });
         </script>`)
     })
@@ -72,6 +75,11 @@ for (const [name, markup] of [
       submitPrompt(connection: typeof cdp, prompt: string, signal: AbortSignal): Promise<void>
     }
     try {
+      // Ensure the canonical built-in browser pane is mounted and visible with
+      // non-zero bounds so visibility checks in captureSnapshot observe real layout.
+      await launched.page.getByRole('navigation', { name: 'ND-DSH navigation' }).getByTitle('Agent').click()
+      await launched.page.getByRole('tablist', { name: 'Agent workspace panes' }).getByRole('button', { name: 'Browser' }).click()
+      await expect(launched.page.getByRole('region', { name: 'Built-in browser' })).toBeVisible()
       await launched.page.evaluate((targetUrl) => (window as unknown as {
         ndDsh: { browser: { navigate(url: string): Promise<unknown> } }
       }).ndDsh.browser.navigate(targetUrl), url)

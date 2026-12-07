@@ -3,6 +3,21 @@ import type { GlobalShortcutId, GlobalShortcutState, CaptureDelaySeconds } from 
 import type { NdMediaSessionState, NdSystemVolumeState, NdSystemVolumeUpdate } from './media-session.js'
 import type { WorkspaceProfile } from './workspace-profile.js'
 import type { WebBrowserModeSettings } from './browser-modes.js'
+import type {
+  GitCreatePrRequest,
+  GitCreatePrResult,
+  GitPrStatus,
+  GitShipRequest,
+  GitShipResult,
+} from './git-ship-draft.js'
+import type {
+  SessionWorktreeApplyOptions,
+  SessionWorktreeApplyResult,
+  SessionWorktreeInfo,
+  SessionWorktreeRemoveOptions,
+  SessionWorktreeRemoveResult,
+  SessionWorktreeStatus,
+} from './session-worktree.js'
 
 export interface BrowserBounds {
   x: number
@@ -851,6 +866,7 @@ export interface DesktopApi {
     respond(rpcId: string, value: unknown): Promise<void>
     onEvent(listener: (frame: DshEventFrame) => void): () => void
     selectSession?(sessionId: string | null): Promise<void>
+    setVisibleSessions?(sessionIds: string[]): Promise<void>
   }
   surface: {
     state(): Promise<SurfaceState>
@@ -888,6 +904,25 @@ export interface DesktopApi {
     push(): Promise<GitStatusSnapshot>
     pull(): Promise<GitStatusSnapshot>
     fetch(): Promise<GitStatusSnapshot>
+    createCheckpoint(sessionId: string, label?: string): Promise<GitCheckpointRecord>
+    listCheckpoints(sessionId?: string): Promise<GitCheckpointRecord[]>
+    restoreCheckpoint(input: {
+      sessionId: string
+      checkpointId: string
+      createBackup?: boolean
+      allowBranchMismatch?: boolean
+    }): Promise<GitCheckpointRestoreResult>
+    deleteCheckpoint(sessionId: string, checkpointId: string): Promise<boolean>
+    diffCheckpoint(checkpointId: string, sessionId?: string): Promise<string>
+    worktreeCreate(sessionId: string, label?: string): Promise<SessionWorktreeInfo>
+    worktreeList(): Promise<SessionWorktreeInfo[]>
+    worktreeGet(sessionId: string): Promise<SessionWorktreeInfo | null>
+    worktreeStatus(sessionId: string): Promise<SessionWorktreeStatus>
+    worktreeApply(sessionId: string, options?: SessionWorktreeApplyOptions): Promise<SessionWorktreeApplyResult>
+    worktreeRemove(sessionId: string, options?: SessionWorktreeRemoveOptions): Promise<SessionWorktreeRemoveResult>
+    prStatus(remote?: string): Promise<GitPrStatus>
+    createPr(request: GitCreatePrRequest): Promise<GitCreatePrResult>
+    ship(request: GitShipRequest): Promise<GitShipResult>
     onState(listener: (state: GitStatusSnapshot) => void): () => void
   }
   qa: {
@@ -1043,6 +1078,7 @@ export const IPC = {
   dshRespond: 'dsh:respond',
   dshEvent: 'dsh:event',
   dshSelectSession: 'dsh:select-session',
+  dshSetVisibleSessions: 'dsh:set-visible-sessions',
   surfaceState: 'surface:state',
   surfaceSet: 'surface:set',
   surfaceChangedEvent: 'surface:changed',
@@ -1107,6 +1143,20 @@ export const IPC = {
   gitPush: 'git:push',
   gitPull: 'git:pull',
   gitFetch: 'git:fetch',
+  gitCheckpointCreate: 'git:checkpoint-create',
+  gitCheckpointList: 'git:checkpoint-list',
+  gitCheckpointRestore: 'git:checkpoint-restore',
+  gitCheckpointDelete: 'git:checkpoint-delete',
+  gitCheckpointDiff: 'git:checkpoint-diff',
+  gitWorktreeCreate: 'git:worktree-create',
+  gitWorktreeList: 'git:worktree-list',
+  gitWorktreeGet: 'git:worktree-get',
+  gitWorktreeStatus: 'git:worktree-status',
+  gitWorktreeApply: 'git:worktree-apply',
+  gitWorktreeRemove: 'git:worktree-remove',
+  gitPrStatus: 'git:pr-status',
+  gitCreatePr: 'git:create-pr',
+  gitShip: 'git:ship',
   gitStateEvent: 'git:state-event',
   qaState: 'qa:state',
   qaRun: 'qa:run',

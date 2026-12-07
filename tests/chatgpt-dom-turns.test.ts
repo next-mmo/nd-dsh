@@ -196,5 +196,110 @@ describe('ChatGPT turn compatibility after integration with main', () => {
       },
     ])
   })
+
+  it('keeps hidden accessible role headings inside visible turns while skipping hidden workspaces', () => {
+    const visibleUserHeading = {
+      nodeType: 1,
+      tagName: 'H5',
+      hidden: true,
+      textContent: 'You said:',
+      parentElement: null as unknown,
+      getAttribute: () => null,
+      childNodes: [{ nodeType: 3, nodeValue: 'You said:' }],
+    }
+    const visibleUserBody = {
+      nodeType: 1,
+      tagName: 'DIV',
+      childNodes: [{ nodeType: 3, nodeValue: 'ND composer regression check' }],
+      getAttribute: () => null,
+    }
+    const visibleUserTurn = {
+      nodeType: 1,
+      tagName: 'DIV',
+      hidden: false,
+      innerText: 'ND composer regression check',
+      parentElement: null,
+      childNodes: [visibleUserHeading, visibleUserBody],
+      contains: (node: unknown) => node === visibleUserHeading,
+      getAttribute: () => null,
+      querySelector: () => null,
+    }
+    visibleUserHeading.parentElement = visibleUserTurn
+
+    const visibleAssistantHeading = {
+      nodeType: 1,
+      tagName: 'H6',
+      hidden: true,
+      textContent: 'ChatGPT said:',
+      parentElement: null as unknown,
+      getAttribute: () => null,
+      childNodes: [{ nodeType: 3, nodeValue: 'ChatGPT said:' }],
+    }
+    const visibleAssistantBody = {
+      nodeType: 1,
+      tagName: 'P',
+      childNodes: [{ nodeType: 3, nodeValue: 'ND_CHATGPT_WEB_OK' }],
+      getAttribute: () => null,
+    }
+    const visibleAssistantTurn = {
+      nodeType: 1,
+      tagName: 'DIV',
+      hidden: false,
+      innerText: 'ND_CHATGPT_WEB_OK',
+      parentElement: null,
+      childNodes: [visibleAssistantHeading, visibleAssistantBody],
+      contains: (node: unknown) => node === visibleAssistantHeading,
+      getAttribute: () => null,
+      querySelector: (selector: string) => (selector === 'button[aria-label="Copy"]' ? {} : null),
+    }
+    visibleAssistantHeading.parentElement = visibleAssistantTurn
+
+    const hiddenWorkspace = {
+      nodeType: 1,
+      tagName: 'DIV',
+      hidden: false,
+      style: { display: 'none', visibility: 'visible' },
+      parentElement: null,
+      getAttribute: () => null,
+    }
+    const staleHeading = {
+      nodeType: 1,
+      tagName: 'H6',
+      hidden: true,
+      textContent: 'ChatGPT said:',
+      parentElement: null as unknown,
+      getAttribute: () => null,
+    }
+    const staleTurn = {
+      nodeType: 1,
+      tagName: 'DIV',
+      hidden: false,
+      innerText: 'Stale reply from hidden workspace',
+      parentElement: hiddenWorkspace,
+      contains: (node: unknown) => node === staleHeading,
+      getAttribute: () => null,
+      querySelector: (selector: string) => (selector === 'button[aria-label="Copy"]' ? {} : null),
+    }
+    staleHeading.parentElement = staleTurn
+
+    const document = {
+      querySelectorAll: (selector: string) => (selector.startsWith('main h1') ? [visibleUserHeading, visibleAssistantHeading, staleHeading] : []),
+    }
+    const window = {
+      getComputedStyle: (el: { hidden?: boolean; style?: { display?: string; visibility?: string } }) => ({
+        display: el.hidden ? 'none' : (el.style?.display ?? 'block'),
+        visibility: el.style?.visibility ?? 'visible',
+      }),
+    }
+    const result = runInNewContext(`(() => {
+      ${CHATGPT_DOM_TURNS_SCRIPT}
+      return readChatGptDomTurns({ legacyFallback: true }).map(({ role, complete, text }) => ({ role, complete, text }));
+    })()`, { document, window })
+
+    expect(result).toEqual([
+      { role: 'user', complete: false, text: 'ND composer regression check' },
+      { role: 'assistant', complete: true, text: 'ND_CHATGPT_WEB_OK' },
+    ])
+  })
 })
 
